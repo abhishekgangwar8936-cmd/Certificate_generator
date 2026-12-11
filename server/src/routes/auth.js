@@ -17,6 +17,7 @@ import {
 } from '../email.js';
 import { resolvePublicBaseUrl } from '../network.js';
 import { requireAdmin, requireOwner } from '../middleware/auth.js';
+import { verifyTurnstileIfEnabled } from '../middleware/antiBot.js';
 
 const router = express.Router();
 
@@ -111,7 +112,7 @@ router.post('/setup', async (req, res) => {
   });
 });
 
-router.post('/register-request', async (req, res) => {
+router.post('/register-request', verifyTurnstileIfEnabled, async (req, res) => {
   const db = getDb();
   const { email, username, password } = req.body || {};
 
@@ -267,7 +268,7 @@ router.post('/verify-email', async (req, res) => {
   });
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', verifyTurnstileIfEnabled, async (req, res) => {
   const db = getDb();
   const { username, identifier, password } = req.body || {};
   const loginId = String(identifier || username || '').trim();

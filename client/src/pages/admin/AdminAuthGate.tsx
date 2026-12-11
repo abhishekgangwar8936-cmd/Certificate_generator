@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, MailCheck } from 'lucide-react';
 import type { AuthStatus } from '../../types';
 import { api } from '../../lib/api';
 import { CertifyLogo } from '../../components/CertifyLogo';
+import { TurnstileWidget } from '../../components/TurnstileWidget';
 
 interface AdminAuthGateProps {
   status: AuthStatus;
@@ -26,6 +27,15 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ status, onAuthenti
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+
+  useEffect(() => {
+    api.public
+      .securityConfig()
+      .then((cfg) => setTurnstileSiteKey(cfg.turnstileSiteKey))
+      .catch(() => {});
+  }, []);
 
   const isSetup = status.needsSetup;
 
@@ -67,7 +77,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ status, onAuthenti
       if (isSetup) {
         await api.auth.setup(username, password, email);
       } else {
-        await api.auth.login(username, password);
+        await api.auth.login(username, password, turnstileToken || undefined);
       }
       onAuthenticated();
     } catch (err) {
@@ -86,7 +96,12 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ status, onAuthenti
     }
     setLoading(true);
     try {
-      const res = await api.auth.registerRequest(email, username, password);
+      const res = await api.auth.registerRequest(
+        email,
+        username,
+        password,
+        turnstileToken || undefined
+      );
       setPendingEmail(res.email);
       setStatusMsg(res.message);
       setRegStep('otp');
@@ -238,6 +253,10 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ status, onAuthenti
                   </div>
                 )}
 
+                {!isSetup && (
+                  <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+                )}
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -306,6 +325,8 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({ status, onAuthenti
                     className="mt-1 w-full rounded-xl border border-[#DADCE0] bg-[#F8FAFD] px-3.5 py-2.5 text-sm focus:border-[#1A73E8] focus:bg-white focus:outline-none"
                   />
                 </div>
+
+                <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
 
                 <button
                   type="submit"

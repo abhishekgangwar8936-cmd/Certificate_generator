@@ -5,6 +5,7 @@ import type {
   AuthUser,
   Certificate,
   CustomFont,
+  ExternalVerificationResult,
   SigningKeyInfo,
   Template,
   VerificationLog,
@@ -66,14 +67,16 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ username, password, email }),
       }),
-    login: (identifier: string, password: string) =>
+    login: (identifier: string, password: string, turnstileToken?: string) =>
       request<{ authenticated: boolean; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
+        headers: turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : undefined,
         body: JSON.stringify({ identifier, password }),
       }),
-    registerRequest: (email: string, username: string, password: string) =>
+    registerRequest: (email: string, username: string, password: string, turnstileToken?: string) =>
       request<{ ok: boolean; email: string; message: string }>('/api/auth/register-request', {
         method: 'POST',
+        headers: turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : undefined,
         body: JSON.stringify({ email, username, password }),
       }),
     verifyEmail: (payload: { email?: string; otp?: string; token?: string }) =>
@@ -232,13 +235,25 @@ export const api = {
   },
 
   public: {
-    verify: (params: { id?: string; token?: string; method?: string }) => {
+    securityConfig: () => request<{ turnstileSiteKey: string | null }>('/api/public/security-config'),
+    verify: (params: { id?: string; token?: string; method?: string; turnstileToken?: string }) => {
       const qs = new URLSearchParams();
       if (params.id) qs.set('id', params.id);
       if (params.token) qs.set('token', params.token);
       if (params.method) qs.set('method', params.method);
-      return request<VerificationResult>(`/api/public/verify?${qs.toString()}`);
+      return request<VerificationResult>(`/api/public/verify?${qs.toString()}`, {
+        headers: params.turnstileToken ? { 'X-Turnstile-Token': params.turnstileToken } : undefined,
+      });
     },
+    verifyExternal: (
+      payload: { url: string; extractedText?: string; hasPdfSignature?: boolean },
+      turnstileToken?: string
+    ) =>
+      request<ExternalVerificationResult>('/api/public/verify-external', {
+        method: 'POST',
+        headers: turnstileToken ? { 'X-Turnstile-Token': turnstileToken } : undefined,
+        body: JSON.stringify(payload),
+      }),
     keys: () => request<SigningKeyInfo[]>('/api/public/keys'),
   },
 };

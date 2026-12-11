@@ -109,6 +109,19 @@ export interface VerificationResult {
   canDownloadPdf: boolean;
 }
 
+export interface ExternalVerificationResult {
+  mode: 'external';
+  status: 'issuer_confirmed' | 'reachable' | 'manual_check' | 'not_found';
+  issuerDomain: string;
+  verificationUrl: string;
+  httpStatus: number | null;
+  title: string;
+  description: string;
+  matchedIds: string[];
+  hasPdfSignature: boolean;
+  summary: string;
+}
+
 export interface AuthUser {
   id: number;
   username: string;

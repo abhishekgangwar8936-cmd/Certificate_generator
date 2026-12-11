@@ -2,9 +2,34 @@ import express from 'express';
 import { getDb } from '../db.js';
 import { ensureActiveSigningKey, verifySignedToken } from '../crypto.js';
 import { generateCertificatePdf } from '../pdfRenderer.js';
+import { verifyExternalCertificate } from '../externalVerifier.js';
+import { verifyTurnstileIfEnabled } from '../middleware/antiBot.js';
 import { buildVerificationUrl, resolvePublicBaseUrl } from './certificates.js';
 
 const router = express.Router();
+
+router.get('/security-config', (_req, res) => {
+  res.json({
+    turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim() || null,
+  });
+});
+
+router.post('/verify-external', verifyTurnstileIfEnabled, async (req, res) => {
+  const { url, extractedText, hasPdfSignature } = req.body || {};
+  if (!url) {
+    return res.status(400).json({ error: 'Verification URL is required.' });
+  }
+  try {
+    const result = await verifyExternalCertificate({
+      url: String(url),
+      extractedText: String(extractedText || '').slice(0, 8000),
+      hasPdfSignature: Boolean(hasPdfSignature),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Unable to verify external URL.' });
+  }
+});
 
 router.get('/keys', async (_req, res) => {
   const db = getDb();
@@ -26,7 +51,7 @@ router.get('/keys', async (_req, res) => {
   );
 });
 
-router.get('/verify', async (req, res) => {
+router.get('/verify', verifyTurnstileIfEnabled, async (req, res) => {
   const db = getDb();
   const rawId = String(req.query.id || '').trim();
   const rawToken = String(req.query.token || '').trim();

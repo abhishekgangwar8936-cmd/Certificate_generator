@@ -115,6 +115,12 @@ const verifyLimiter = createRateLimiter({
   keyPrefix: 'verify',
   message: 'Too many verification requests. Please slow down.',
 });
+const externalVerifyLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyPrefix: 'verify-ext',
+  message: 'Too many external verification requests. Please wait a minute.',
+});
 const pdfLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 30,
@@ -127,6 +133,7 @@ app.use('/api/auth/setup', authLimiter);
 app.use('/api/auth/register-request', authLimiter);
 app.use('/api/auth/verify-email', authLimiter);
 app.use('/api/public/verify', verifyLimiter);
+app.use('/api/public/verify-external', externalVerifyLimiter);
 app.use('/api/public/certificates', pdfLimiter);
 
 app.use('/api/auth', authRoutes);
