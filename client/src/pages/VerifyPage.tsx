@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   FileText,
-  Lock,
   Search,
   ShieldAlert,
   ShieldX,
@@ -195,7 +194,7 @@ export const VerifyPage: React.FC = () => {
             <CertifyLogo />
           </Link>
 
-          {showingFocusedResult ? (
+          {showingFocusedResult && (
             <button
               type="button"
               onClick={handleReset}
@@ -204,14 +203,6 @@ export const VerifyPage: React.FC = () => {
               <ArrowLeft className="h-3.5 w-3.5 text-[#1A73E8]" />
               Verify another
             </button>
-          ) : (
-            <Link
-              to="/admin"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
-            >
-              <Lock className="h-3.5 w-3.5 text-[#1A73E8]" />
-              Admin Portal
-            </Link>
           )}
         </div>
       </header>
