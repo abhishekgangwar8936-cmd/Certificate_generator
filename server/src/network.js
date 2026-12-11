@@ -44,10 +44,10 @@ function extractOriginFromReq(req) {
   return `${proto}://${host}`;
 }
 
-export function resolvePublicBaseUrl(req, db) {
-  // 1. Admin-configured override in SQLite settings
+export async function resolvePublicBaseUrl(req, db) {
+  // 1. Admin-configured override in DB settings
   if (db) {
-    const saved = db.prepare("SELECT value FROM settings WHERE key = 'public_base_url'").get();
+    const saved = await db.get("SELECT value FROM settings WHERE key = 'public_base_url'");
     if (saved?.value && /^https?:\/\//i.test(saved.value)) {
       return saved.value.replace(/\/+$/, '');
     }

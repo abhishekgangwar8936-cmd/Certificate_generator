@@ -6,6 +6,7 @@ import path from 'node:path';
 import { getDb } from '../db.js';
 import { FONTS_DIR, UPLOADS_DIR } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { deleteStoredFile, saveStoredFile } from '../storage.js';
 
 const router = express.Router();
 
@@ -69,9 +70,11 @@ function serializeTemplate(row) {
   };
 }
 
-router.get('/fonts', requireAdmin, (req, res) => {
+router.get('/fonts', requireAdmin, async (_req, res) => {
   const db = getDb();
-  const rows = db.prepare('SELECT id, name, file_name, file_path, created_at FROM custom_fonts ORDER BY created_at DESC').all();
+  const rows = await db.all(
+    'SELECT id, name, file_name, file_path, created_at FROM custom_fonts ORDER BY created_at DESC'
+  );
   res.json(
     rows.map((r) => ({
       id: r.id,
@@ -83,18 +86,28 @@ router.get('/fonts', requireAdmin, (req, res) => {
   );
 });
 
-router.post('/fonts', requireAdmin, uploadFont.single('font'), (req, res) => {
+router.post('/fonts', requireAdmin, uploadFont.single('font'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Font file (.ttf or .otf) is required' });
   }
   const db = getDb();
   const id = `font-${crypto.randomUUID().slice(0, 8)}`;
-  const name = String(req.body?.name || path.basename(req.file.originalname, path.extname(req.file.originalname))).trim();
+  const name = String(
+    req.body?.name || path.basename(req.file.originalname, path.extname(req.file.originalname))
+  ).trim();
   const now = new Date().toISOString();
 
-  db.prepare(
-    'INSERT INTO custom_fonts (id, name, file_name, file_path, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(id, name, req.file.originalname, req.file.path, now);
+  await saveStoredFile(db, {
+    folder: 'fonts',
+    fileName: path.basename(req.file.path),
+    mimeType: req.file.mimetype || 'font/ttf',
+    diskPath: req.file.path,
+  });
+
+  await db.run(
+    'INSERT INTO custom_fonts (id, name, file_name, file_path, created_at) VALUES (?, ?, ?, ?, ?)',
+    [id, name, req.file.originalname, req.file.path, now]
+  );
 
   res.status(201).json({
     id,
@@ -105,7 +118,7 @@ router.post('/fonts', requireAdmin, uploadFont.single('font'), (req, res) => {
   });
 });
 
-router.post('/assets', requireAdmin, upload.single('file'), (req, res) => {
+router.post('/assets', requireAdmin, upload.single('file'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Image file is required' });
   }
@@ -114,19 +127,26 @@ router.post('/assets', requireAdmin, upload.single('file'), (req, res) => {
     fs.unlinkSync(req.file.path);
     return res.status(400).json({ error: 'Upload a PNG, JPG, or WebP signature image' });
   }
+  const db = getDb();
+  await saveStoredFile(db, {
+    folder: 'uploads',
+    fileName: path.basename(req.file.path),
+    mimeType: req.file.mimetype,
+    diskPath: req.file.path,
+  });
   res.status(201).json({
     url: `/uploads/${path.basename(req.file.path)}`,
     fileName: req.file.originalname,
   });
 });
 
-router.get('/', requireAdmin, (_req, res) => {
+router.get('/', requireAdmin, async (_req, res) => {
   const db = getDb();
-  const rows = db.prepare(`
+  const rows = await db.all(`
     SELECT t.*, (SELECT COUNT(*) FROM certificates c WHERE c.template_id = t.id) AS certificate_count
     FROM templates t
     ORDER BY t.updated_at DESC
-  `).all();
+  `);
 
   res.json(
     rows.map((r) => ({
@@ -136,9 +156,9 @@ router.get('/', requireAdmin, (_req, res) => {
   );
 });
 
-router.get('/:id', requireAdmin, (req, res) => {
+router.get('/:id', requireAdmin, async (req, res) => {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM templates WHERE id = ?').get(req.params.id);
+  const row = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
   if (!row) return res.status(404).json({ error: 'Template not found' });
   res.json(serializeTemplate(row));
 });
@@ -150,7 +170,7 @@ router.post(
     { name: 'templateFile', maxCount: 1 },
     { name: 'renderImage', maxCount: 1 },
   ]),
-  (req, res) => {
+  async (req, res) => {
     const mainFile = req.files?.templateFile?.[0];
     if (!mainFile) {
       return res.status(400).json({ error: 'Template file is required' });
@@ -175,30 +195,46 @@ router.post(
       fields = [];
     }
 
-    const renderImg = req.files?.renderImage?.[0] || null;
-    const now = new Date().toISOString();
+    await saveStoredFile(db, {
+      folder: 'uploads',
+      fileName: path.basename(mainFile.path),
+      mimeType: mainFile.mimetype,
+      diskPath: mainFile.path,
+    });
 
-    db.prepare(`
-      INSERT INTO templates (
+    const renderImg = req.files?.renderImage?.[0] || null;
+    if (renderImg) {
+      await saveStoredFile(db, {
+        folder: 'uploads',
+        fileName: path.basename(renderImg.path),
+        mimeType: renderImg.mimetype || 'image/png',
+        diskPath: renderImg.path,
+      });
+    }
+
+    const now = new Date().toISOString();
+    await db.run(
+      `INSERT INTO templates (
         id, name, description, file_name, mime_type, file_path, render_image_path,
         width, height, fields_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      name,
-      description,
-      mainFile.originalname,
-      mainFile.mimetype,
-      mainFile.path,
-      renderImg ? renderImg.path : null,
-      width,
-      height,
-      JSON.stringify(fields),
-      now,
-      now
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        name,
+        description,
+        mainFile.originalname,
+        mainFile.mimetype,
+        mainFile.path,
+        renderImg ? renderImg.path : null,
+        width,
+        height,
+        JSON.stringify(fields),
+        now,
+        now,
+      ]
     );
 
-    const created = db.prepare('SELECT * FROM templates WHERE id = ?').get(id);
+    const created = await db.get('SELECT * FROM templates WHERE id = ?', [id]);
     res.status(201).json(serializeTemplate(created));
   }
 );
@@ -210,9 +246,9 @@ router.put(
     { name: 'templateFile', maxCount: 1 },
     { name: 'renderImage', maxCount: 1 },
   ]),
-  (req, res) => {
+  async (req, res) => {
     const db = getDb();
-    const existing = db.prepare('SELECT * FROM templates WHERE id = ?').get(req.params.id);
+    const existing = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
     if (!existing) return res.status(404).json({ error: 'Template not found' });
 
     const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
@@ -238,7 +274,13 @@ router.put(
         fs.unlinkSync(newMainFile.path);
         return res.status(400).json({ error: 'Unsupported template file type' });
       }
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      await deleteStoredFile(db, 'uploads', filePath);
+      await saveStoredFile(db, {
+        folder: 'uploads',
+        fileName: path.basename(newMainFile.path),
+        mimeType: newMainFile.mimetype,
+        diskPath: newMainFile.path,
+      });
       fileName = newMainFile.originalname;
       mimeType = newMainFile.mimetype;
       filePath = newMainFile.path;
@@ -246,52 +288,59 @@ router.put(
 
     const newRenderImg = req.files?.renderImage?.[0];
     if (newRenderImg) {
-      if (renderImagePath && fs.existsSync(renderImagePath)) fs.unlinkSync(renderImagePath);
+      await deleteStoredFile(db, 'uploads', renderImagePath);
+      await saveStoredFile(db, {
+        folder: 'uploads',
+        fileName: path.basename(newRenderImg.path),
+        mimeType: newRenderImg.mimetype || 'image/png',
+        diskPath: newRenderImg.path,
+      });
       renderImagePath = newRenderImg.path;
     }
 
     const now = new Date().toISOString();
-    db.prepare(`
-      UPDATE templates
-      SET name = ?, description = ?, file_name = ?, mime_type = ?, file_path = ?,
-          render_image_path = ?, width = ?, height = ?, fields_json = ?, updated_at = ?
-      WHERE id = ?
-    `).run(
-      name,
-      description,
-      fileName,
-      mimeType,
-      filePath,
-      renderImagePath,
-      width,
-      height,
-      fieldsJson,
-      now,
-      existing.id
+    await db.run(
+      `UPDATE templates
+       SET name = ?, description = ?, file_name = ?, mime_type = ?, file_path = ?,
+           render_image_path = ?, width = ?, height = ?, fields_json = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        name,
+        description,
+        fileName,
+        mimeType,
+        filePath,
+        renderImagePath,
+        width,
+        height,
+        fieldsJson,
+        now,
+        existing.id,
+      ]
     );
 
-    const updated = db.prepare('SELECT * FROM templates WHERE id = ?').get(existing.id);
+    const updated = await db.get('SELECT * FROM templates WHERE id = ?', [existing.id]);
     res.json(serializeTemplate(updated));
   }
 );
 
-router.delete('/:id', requireAdmin, (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   const db = getDb();
-  const existing = db.prepare('SELECT * FROM templates WHERE id = ?').get(req.params.id);
+  const existing = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'Template not found' });
 
-  const certCount = db.prepare('SELECT COUNT(*) AS cnt FROM certificates WHERE template_id = ?').get(existing.id);
-  if (certCount.cnt > 0) {
+  const certCount = await db.get('SELECT COUNT(*) AS cnt FROM certificates WHERE template_id = ?', [
+    existing.id,
+  ]);
+  if (Number(certCount?.cnt || 0) > 0) {
     return res.status(409).json({
       error: `Cannot delete template because ${certCount.cnt} issued certificate(s) reference it.`,
     });
   }
 
-  db.prepare('DELETE FROM templates WHERE id = ?').run(existing.id);
-  if (existing.file_path && fs.existsSync(existing.file_path)) fs.unlinkSync(existing.file_path);
-  if (existing.render_image_path && fs.existsSync(existing.render_image_path)) {
-    fs.unlinkSync(existing.render_image_path);
-  }
+  await db.run('DELETE FROM templates WHERE id = ?', [existing.id]);
+  await deleteStoredFile(db, 'uploads', existing.file_path);
+  await deleteStoredFile(db, 'uploads', existing.render_image_path);
   res.json({ ok: true });
 });
 

@@ -42,49 +42,46 @@ export function generateEd25519KeyRecord() {
   };
 }
 
-export function ensureActiveSigningKey(db) {
-  const active = db.prepare('SELECT * FROM signing_keys WHERE is_active = 1 LIMIT 1').get();
+export async function ensureActiveSigningKey(db) {
+  const active = await db.get('SELECT * FROM signing_keys WHERE is_active = 1 LIMIT 1');
   if (active) return active;
 
   const key = generateEd25519KeyRecord();
-  db.prepare(`
-    INSERT INTO signing_keys (kid, algorithm, public_key_pem, private_key_pem, public_key_jwk, fingerprint, is_active, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-  `).run(
-    key.kid,
-    key.algorithm,
-    key.public_key_pem,
-    key.private_key_pem,
-    key.public_key_jwk,
-    key.fingerprint,
-    key.created_at
+  await db.run(
+    `INSERT INTO signing_keys (kid, algorithm, public_key_pem, private_key_pem, public_key_jwk, fingerprint, is_active, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+    [
+      key.kid,
+      key.algorithm,
+      key.public_key_pem,
+      key.private_key_pem,
+      key.public_key_jwk,
+      key.fingerprint,
+      key.created_at,
+    ]
   );
-  return db.prepare('SELECT * FROM signing_keys WHERE kid = ?').get(key.kid);
+  return db.get('SELECT * FROM signing_keys WHERE kid = ?', [key.kid]);
 }
 
-export function rotateSigningKey(db) {
+export async function rotateSigningKey(db) {
   const newKey = generateEd25519KeyRecord();
-  db.exec('BEGIN');
-  try {
-    db.prepare('UPDATE signing_keys SET is_active = 0 WHERE is_active = 1').run();
-    db.prepare(`
-      INSERT INTO signing_keys (kid, algorithm, public_key_pem, private_key_pem, public_key_jwk, fingerprint, is_active, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-    `).run(
-      newKey.kid,
-      newKey.algorithm,
-      newKey.public_key_pem,
-      newKey.private_key_pem,
-      newKey.public_key_jwk,
-      newKey.fingerprint,
-      newKey.created_at
+  await db.transaction(async (tx) => {
+    await tx.run('UPDATE signing_keys SET is_active = 0 WHERE is_active = 1');
+    await tx.run(
+      `INSERT INTO signing_keys (kid, algorithm, public_key_pem, private_key_pem, public_key_jwk, fingerprint, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      [
+        newKey.kid,
+        newKey.algorithm,
+        newKey.public_key_pem,
+        newKey.private_key_pem,
+        newKey.public_key_jwk,
+        newKey.fingerprint,
+        newKey.created_at,
+      ]
     );
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-  return db.prepare('SELECT * FROM signing_keys WHERE kid = ?').get(newKey.kid);
+  });
+  return db.get('SELECT * FROM signing_keys WHERE kid = ?', [newKey.kid]);
 }
 
 export function signCertificatePayload(payloadObj, keyRow) {
@@ -105,7 +102,7 @@ export function signCertificatePayload(payloadObj, keyRow) {
   };
 }
 
-export function verifySignedToken(token, db) {
+export async function verifySignedToken(token, db) {
   try {
     if (!token || typeof token !== 'string') {
       return { signatureValid: false, error: 'Missing token' };
@@ -125,7 +122,7 @@ export function verifySignedToken(token, db) {
       return { signatureValid: false, header, payload, error: 'Unsupported token algorithm or missing key ID' };
     }
 
-    const keyRow = db.prepare('SELECT * FROM signing_keys WHERE kid = ?').get(header.kid);
+    const keyRow = await db.get('SELECT * FROM signing_keys WHERE kid = ?', [header.kid]);
     if (!keyRow) {
       return { signatureValid: false, header, payload, error: `Unknown signing key (${header.kid})` };
     }

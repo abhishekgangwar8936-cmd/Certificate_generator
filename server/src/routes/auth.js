@@ -21,10 +21,10 @@ function setSessionCookie(res, token) {
   });
 }
 
-router.get('/status', (req, res) => {
+router.get('/status', async (req, res) => {
   const db = getDb();
-  const countRow = db.prepare('SELECT COUNT(*) AS count FROM admins').get();
-  const needsSetup = countRow.count === 0;
+  const countRow = await db.get('SELECT COUNT(*) AS count FROM admins');
+  const needsSetup = Number(countRow?.count || 0) === 0;
   const session = verifySessionToken(req.cookies?.[SESSION_COOKIE_NAME]);
 
   res.json({
@@ -34,10 +34,10 @@ router.get('/status', (req, res) => {
   });
 });
 
-router.post('/setup', (req, res) => {
+router.post('/setup', async (req, res) => {
   const db = getDb();
-  const countRow = db.prepare('SELECT COUNT(*) AS count FROM admins').get();
-  if (countRow.count > 0) {
+  const countRow = await db.get('SELECT COUNT(*) AS count FROM admins');
+  if (Number(countRow?.count || 0) > 0) {
     return res.status(409).json({ error: 'Admin account is already configured. Please sign in.' });
   }
 
@@ -52,11 +52,13 @@ router.post('/setup', (req, res) => {
 
   const { hash, salt } = hashPassword(String(password));
   const now = new Date().toISOString();
-  const info = db
-    .prepare('INSERT INTO admins (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)')
-    .run(cleanUser, hash, salt, now);
+  await db.run(
+    'INSERT INTO admins (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)',
+    [cleanUser, hash, salt, now]
+  );
 
-  const admin = { id: Number(info.lastInsertRowid), username: cleanUser };
+  const created = await db.get('SELECT id, username FROM admins WHERE username = ?', [cleanUser]);
+  const admin = { id: Number(created.id), username: created.username };
   const token = createSessionToken(admin);
   setSessionCookie(res, token);
 
@@ -66,22 +68,22 @@ router.post('/setup', (req, res) => {
   });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const db = getDb();
   const { username, password } = req.body || {};
   const cleanUser = String(username || '').trim();
 
-  const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(cleanUser);
+  const admin = await db.get('SELECT * FROM admins WHERE username = ?', [cleanUser]);
   if (!admin || !verifyPassword(String(password || ''), admin.password_hash, admin.salt)) {
     return res.status(401).json({ error: 'Invalid username or password' });
   }
 
-  const token = createSessionToken(admin);
+  const token = createSessionToken({ id: Number(admin.id), username: admin.username });
   setSessionCookie(res, token);
 
   res.json({
     authenticated: true,
-    user: { id: admin.id, username: admin.username },
+    user: { id: Number(admin.id), username: admin.username },
   });
 });
 
@@ -90,10 +92,10 @@ router.post('/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/change-password', requireAdmin, (req, res) => {
+router.post('/change-password', requireAdmin, async (req, res) => {
   const db = getDb();
   const { currentPassword, newPassword } = req.body || {};
-  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.sub);
+  const admin = await db.get('SELECT * FROM admins WHERE id = ?', [req.admin.sub]);
   if (!admin || !verifyPassword(String(currentPassword || ''), admin.password_hash, admin.salt)) {
     return res.status(400).json({ error: 'Current password is incorrect' });
   }
@@ -101,7 +103,7 @@ router.post('/change-password', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'New password must be at least 6 characters' });
   }
   const { hash, salt } = hashPassword(String(newPassword));
-  db.prepare('UPDATE admins SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, admin.id);
+  await db.run('UPDATE admins SET password_hash = ?, salt = ? WHERE id = ?', [hash, salt, admin.id]);
   res.json({ ok: true });
 });
 

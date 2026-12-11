@@ -6,12 +6,12 @@ import { buildVerificationUrl, resolvePublicBaseUrl } from './certificates.js';
 
 const router = express.Router();
 
-router.get('/keys', (_req, res) => {
+router.get('/keys', async (_req, res) => {
   const db = getDb();
-  ensureActiveSigningKey(db);
-  const rows = db
-    .prepare('SELECT kid, algorithm, public_key_pem, public_key_jwk, fingerprint, is_active, created_at FROM signing_keys ORDER BY created_at DESC')
-    .all();
+  await ensureActiveSigningKey(db);
+  const rows = await db.all(
+    'SELECT kid, algorithm, public_key_pem, public_key_jwk, fingerprint, is_active, created_at FROM signing_keys ORDER BY created_at DESC'
+  );
 
   res.json(
     rows.map((r) => ({
@@ -26,7 +26,7 @@ router.get('/keys', (_req, res) => {
   );
 });
 
-router.get('/verify', (req, res) => {
+router.get('/verify', async (req, res) => {
   const db = getDb();
   const rawId = String(req.query.id || '').trim();
   const rawToken = String(req.query.token || '').trim();
@@ -41,32 +41,29 @@ router.get('/verify', (req, res) => {
   let lookupId = rawId;
 
   if (rawToken) {
-    sigResult = verifySignedToken(rawToken, db);
+    sigResult = await verifySignedToken(rawToken, db);
     if (sigResult.payload?.id) {
       lookupId = sigResult.payload.id;
     }
   }
 
   if (lookupId) {
-    certRow = db
-      .prepare(`
-        SELECT c.*, t.name AS template_name, t.file_path AS template_file_path,
-               t.render_image_path AS template_render_image_path,
-               t.mime_type AS template_mime_type, t.width AS template_width,
-               t.height AS template_height, t.fields_json AS template_fields_json
-        FROM certificates c
-        LEFT JOIN templates t ON t.id = c.template_id
-        WHERE LOWER(c.id) = LOWER(?)
-      `)
-      .get(lookupId);
+    certRow = await db.get(
+      `SELECT c.*, t.name AS template_name, t.file_path AS template_file_path,
+              t.render_image_path AS template_render_image_path,
+              t.mime_type AS template_mime_type, t.width AS template_width,
+              t.height AS template_height, t.fields_json AS template_fields_json
+       FROM certificates c
+       LEFT JOIN templates t ON t.id = c.template_id
+       WHERE LOWER(c.id) = LOWER(?)`,
+      [lookupId]
+    );
   }
 
-  // If looked up by ID only, verify the stored cryptographic token as well
   if (!rawToken && certRow) {
-    sigResult = verifySignedToken(certRow.token, db);
+    sigResult = await verifySignedToken(certRow.token, db);
   }
 
-  // Detect payload mismatch if both ID and Token were provided
   const idMatchesToken =
     !rawId || !sigResult?.payload?.id || rawId.toLowerCase() === String(sigResult.payload.id).toLowerCase();
 
@@ -90,14 +87,15 @@ router.get('/verify', (req, res) => {
     overallStatus = 'not_found';
   }
 
-  db.prepare(
-    'INSERT INTO verification_logs (certificate_id, method, signature_valid, registry_status, checked_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(
-    certRow?.id || lookupId || null,
-    method,
-    signatureValid ? 1 : 0,
-    signatureValid ? registryStatus : certRow ? 'tampered' : 'not_found',
-    new Date().toISOString()
+  await db.run(
+    'INSERT INTO verification_logs (certificate_id, method, signature_valid, registry_status, checked_at) VALUES (?, ?, ?, ?, ?)',
+    [
+      certRow?.id || lookupId || null,
+      method,
+      signatureValid ? 1 : 0,
+      signatureValid ? registryStatus : certRow ? 'tampered' : 'not_found',
+      new Date().toISOString(),
+    ]
   );
 
   const claimSource = sigResult?.payload || null;
@@ -149,16 +147,16 @@ router.get('/verify', (req, res) => {
 
 router.get('/certificates/:id/pdf', async (req, res) => {
   const db = getDb();
-  const cert = db.prepare('SELECT * FROM certificates WHERE LOWER(id) = LOWER(?)').get(req.params.id);
+  const cert = await db.get('SELECT * FROM certificates WHERE LOWER(id) = LOWER(?)', [req.params.id]);
   if (!cert) return res.status(404).json({ error: 'Certificate not found' });
   if (cert.status !== 'active') {
     return res.status(403).json({ error: 'This certificate has been revoked and cannot be downloaded' });
   }
 
-  const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(cert.template_id);
+  const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
   if (!template) return res.status(404).json({ error: 'Template not found' });
 
-  const baseUrl = resolvePublicBaseUrl(req);
+  const baseUrl = await resolvePublicBaseUrl(req);
   const verificationUrl = buildVerificationUrl(baseUrl, cert);
   const pdfBuf = await generateCertificatePdf({ template, certificate: cert, verificationUrl, db });
 

@@ -1,10 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import QRCode from 'qrcode';
-import { UPLOADS_DIR } from './config.js';
 import { formatDisplayDate } from './dateFormat.js';
+import { readStoredFile } from './storage.js';
 
 function normalizeQrHexColor(value, fallback) {
   if (!value) return fallback;
@@ -109,13 +107,16 @@ export async function generateCertificatePdf({ template, certificate, verificati
   let page;
 
   if (isPdfTemplate) {
-    const pdfBytes = fs.readFileSync(template.file_path);
-    pdfDoc = await PDFDocument.load(pdfBytes);
+    const storedPdf = await readStoredFile(db, 'uploads', template.file_path);
+    if (!storedPdf) throw new Error('Template PDF file is missing');
+    pdfDoc = await PDFDocument.load(storedPdf.buffer);
     page = pdfDoc.getPages()[0];
   } else {
     pdfDoc = await PDFDocument.create();
     const assetPath = template.render_image_path || template.file_path;
-    const imgBytes = fs.readFileSync(assetPath);
+    const storedImg = await readStoredFile(db, 'uploads', assetPath);
+    if (!storedImg) throw new Error('Template image file is missing');
+    const imgBytes = storedImg.buffer;
     const isJpeg =
       !template.render_image_path &&
       (template.mime_type === 'image/jpeg' || template.mime_type === 'image/jpg');
@@ -143,12 +144,14 @@ export async function generateCertificatePdf({ template, certificate, verificati
     if (field.customFontId && db) {
       const cacheKey = `custom:${field.customFontId}`;
       if (fontCache.has(cacheKey)) return fontCache.get(cacheKey);
-      const customFont = db.prepare('SELECT * FROM custom_fonts WHERE id = ?').get(field.customFontId);
-      if (customFont && fs.existsSync(customFont.file_path)) {
-        const fontBytes = fs.readFileSync(customFont.file_path);
-        const embedded = await pdfDoc.embedFont(fontBytes);
-        fontCache.set(cacheKey, embedded);
-        return embedded;
+      const customFont = await db.get('SELECT * FROM custom_fonts WHERE id = ?', [field.customFontId]);
+      if (customFont) {
+        const storedFont = await readStoredFile(db, 'fonts', customFont.file_path);
+        if (storedFont) {
+          const embedded = await pdfDoc.embedFont(storedFont.buffer);
+          fontCache.set(cacheKey, embedded);
+          return embedded;
+        }
       }
     }
     const stdName = resolveStandardFont(field.fontFamily, field.fontWeight, field.fontStyle);
@@ -199,11 +202,10 @@ export async function generateCertificatePdf({ template, certificate, verificati
       let isJpg = false;
 
       if (sigSource.startsWith('/uploads/')) {
-        const safeFile = path.basename(sigSource);
-        const fullPath = path.join(UPLOADS_DIR, safeFile);
-        if (fs.existsSync(fullPath)) {
-          imgBytes = fs.readFileSync(fullPath);
-          isJpg = /\.jpe?g$/i.test(safeFile);
+        const storedSig = await readStoredFile(db, 'uploads', sigSource);
+        if (storedSig) {
+          imgBytes = storedSig.buffer;
+          isJpg = /\.jpe?g$/i.test(sigSource);
         }
       } else if (sigSource.startsWith('data:image/')) {
         const match = sigSource.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);

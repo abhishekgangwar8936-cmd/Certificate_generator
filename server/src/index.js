@@ -4,8 +4,9 @@ import cookieParser from 'cookie-parser';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DIST_CLIENT_DIR, FONTS_DIR, PORT, UPLOADS_DIR } from './config.js';
-import { getDb } from './db.js';
+import { initDb } from './db.js';
 import { ensureActiveSigningKey } from './crypto.js';
+import { readStoredFile } from './storage.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import authRoutes from './routes/auth.js';
 import templateRoutes from './routes/templates.js';
@@ -16,9 +17,9 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
-// Initialize DB and Ed25519 signing keypair at startup
-const db = getDb();
-ensureActiveSigningKey(db);
+// Initialize DB (PostgreSQL via DATABASE_URL, or SQLite locally) and Ed25519 keypair
+const db = await initDb();
+await ensureActiveSigningKey(db);
 
 // Baseline security headers
 app.use((_req, res, next) => {
@@ -69,6 +70,7 @@ app.use((req, res, next) => {
 });
 
 // Sandbox uploaded files (prevents script execution if an uploaded SVG is opened directly)
+// Falls back to DB stored_files if local ephemeral container disk restarted
 app.use(
   '/uploads',
   (_req, res, next) => {
@@ -76,9 +78,29 @@ app.use(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
   },
-  express.static(UPLOADS_DIR)
+  express.static(UPLOADS_DIR),
+  async (req, res, next) => {
+    const safeName = path.basename(req.path || '');
+    if (!safeName) return next();
+    const stored = await readStoredFile(db, 'uploads', safeName);
+    if (!stored) return next();
+    if (stored.mimeType) res.type(stored.mimeType);
+    res.send(stored.buffer);
+  }
 );
-app.use('/fonts', express.static(FONTS_DIR));
+
+app.use(
+  '/fonts',
+  express.static(FONTS_DIR),
+  async (req, res, next) => {
+    const safeName = path.basename(req.path || '');
+    if (!safeName) return next();
+    const stored = await readStoredFile(db, 'fonts', safeName);
+    if (!stored) return next();
+    if (stored.mimeType) res.type(stored.mimeType);
+    res.send(stored.buffer);
+  }
+);
 
 // Rate limiting on sensitive and public verification endpoints
 const authLimiter = createRateLimiter({
@@ -110,10 +132,14 @@ app.use('/api/templates', templateRoutes);
 app.use('/api/certificates', certificateRoutes);
 app.use('/api/public', publicRoutes);
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   try {
-    db.prepare('SELECT 1').get();
-    res.json({ ok: true, time: new Date().toISOString() });
+    await db.get('SELECT 1 AS ok');
+    res.json({
+      ok: true,
+      db: db.isPostgres ? 'postgres' : 'sqlite',
+      time: new Date().toISOString(),
+    });
   } catch (err) {
     res.status(503).json({ ok: false, error: 'Database unavailable' });
   }
@@ -151,9 +177,9 @@ server.headersTimeout = 40_000;
 
 function shutdown(signal) {
   console.log(`Received ${signal}, shutting down gracefully...`);
-  server.close(() => {
+  server.close(async () => {
     try {
-      db.close();
+      await db.close();
     } catch {
       // ignore
     }

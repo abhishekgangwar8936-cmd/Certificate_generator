@@ -1,19 +1,132 @@
 import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
 import { DB_PATH } from './config.js';
 
-let dbInstance = null;
+const { Pool } = pg;
 
-export function getDb() {
-  if (dbInstance) return dbInstance;
+let dbAdapter = null;
 
-  const db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-  db.exec('PRAGMA foreign_keys = ON;');
+function toPgSql(sql) {
+  let idx = 0;
+  let inSingleQuote = false;
+  let out = '';
 
-  db.exec(`
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      if (inSingleQuote && sql[i + 1] === "'") {
+        out += "''";
+        i++;
+        continue;
+      }
+      inSingleQuote = !inSingleQuote;
+      out += ch;
+    } else if (ch === '?' && !inSingleQuote) {
+      idx++;
+      out += `$${idx}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function createSqliteAdapter(sqliteDb) {
+  const wrapRunner = (conn) => ({
+    isPostgres: false,
+    async get(sql, params = []) {
+      return conn.prepare(sql).get(...params);
+    },
+    async all(sql, params = []) {
+      return conn.prepare(sql).all(...params);
+    },
+    async run(sql, params = []) {
+      const info = conn.prepare(sql).run(...params);
+      return {
+        lastInsertRowid: info.lastInsertRowid !== undefined ? Number(info.lastInsertRowid) : undefined,
+        changes: Number(info.changes || 0),
+      };
+    },
+    async exec(sql) {
+      conn.exec(sql);
+    },
+  });
+
+  const base = wrapRunner(sqliteDb);
+  return {
+    ...base,
+    async transaction(fn) {
+      sqliteDb.exec('BEGIN');
+      try {
+        const result = await fn(base);
+        sqliteDb.exec('COMMIT');
+        return result;
+      } catch (err) {
+        sqliteDb.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    async close() {
+      sqliteDb.close();
+    },
+  };
+}
+
+function createPostgresAdapter(pool) {
+  const wrapClient = (client) => ({
+    isPostgres: true,
+    async get(sql, params = []) {
+      const res = await client.query(toPgSql(sql), params);
+      return res.rows[0];
+    },
+    async all(sql, params = []) {
+      const res = await client.query(toPgSql(sql), params);
+      return res.rows;
+    },
+    async run(sql, params = []) {
+      const res = await client.query(toPgSql(sql), params);
+      return {
+        lastInsertRowid: res.rows?.[0]?.id !== undefined ? Number(res.rows[0].id) : undefined,
+        changes: Number(res.rowCount || 0),
+      };
+    },
+    async exec(sql) {
+      await client.query(sql);
+    },
+  });
+
+  const base = wrapClient(pool);
+  return {
+    ...base,
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const tx = wrapClient(client);
+        const result = await fn(tx);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+}
+
+async function runSchema(db, isPostgres) {
+  const idCol = isPostgres ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+  const floatCol = isPostgres ? 'DOUBLE PRECISION' : 'REAL';
+  const blobCol = isPostgres ? 'BYTEA' : 'BLOB';
+
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS admins (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${idCol},
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
@@ -47,8 +160,8 @@ export function getDb() {
       mime_type TEXT NOT NULL,
       file_path TEXT NOT NULL,
       render_image_path TEXT,
-      width REAL NOT NULL,
-      height REAL NOT NULL,
+      width ${floatCol} NOT NULL,
+      height ${floatCol} NOT NULL,
       fields_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -78,7 +191,7 @@ export function getDb() {
     CREATE INDEX IF NOT EXISTS idx_certificates_recipient ON certificates(recipient_name);
 
     CREATE TABLE IF NOT EXISTS verification_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${idCol},
       certificate_id TEXT,
       method TEXT NOT NULL,
       signature_valid INTEGER NOT NULL,
@@ -97,8 +210,55 @@ export function getDb() {
       response_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
-  `);
 
-  dbInstance = db;
-  return db;
+    CREATE TABLE IF NOT EXISTS stored_files (
+      key TEXT PRIMARY KEY,
+      mime_type TEXT NOT NULL,
+      data ${blobCol} NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
+export async function initDb() {
+  if (dbAdapter) return dbAdapter;
+
+  const databaseUrl = (process.env.DATABASE_URL || '').trim();
+  if (databaseUrl) {
+    const isLocal =
+      databaseUrl.includes('localhost') ||
+      databaseUrl.includes('127.0.0.1');
+
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 15_000,
+    });
+
+    const adapter = createPostgresAdapter(pool);
+    await runSchema(adapter, true);
+    console.log('Connected to PostgreSQL database (persistent cloud mode)');
+    dbAdapter = adapter;
+    return dbAdapter;
+  }
+
+  const sqliteDb = new DatabaseSync(DB_PATH);
+  sqliteDb.exec('PRAGMA journal_mode = WAL;');
+  sqliteDb.exec('PRAGMA busy_timeout = 5000;');
+  sqliteDb.exec('PRAGMA foreign_keys = ON;');
+
+  const adapter = createSqliteAdapter(sqliteDb);
+  await runSchema(adapter, false);
+  console.log(`Connected to SQLite database at ${DB_PATH}`);
+  dbAdapter = adapter;
+  return dbAdapter;
+}
+
+export function getDb() {
+  if (!dbAdapter) {
+    throw new Error('Database not initialized. Call initDb() first.');
+  }
+  return dbAdapter;
 }

@@ -1,13 +1,13 @@
 import express from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'csv-parse/sync';
 import JSZip from 'jszip';
 import { getDb } from '../db.js';
 import { UPLOADS_DIR } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { saveStoredFile } from '../storage.js';
 import {
   ensureActiveSigningKey,
   generateCertificateId,
@@ -20,7 +20,7 @@ import { getLanIp, resolvePublicBaseUrl as resolveNetworkBaseUrl } from '../netw
 const router = express.Router();
 const uploadCsv = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
-export function resolvePublicBaseUrl(req) {
+export async function resolvePublicBaseUrl(req) {
   return resolveNetworkBaseUrl(req, getDb());
 }
 
@@ -48,7 +48,7 @@ function serializeCertificate(row, baseUrl) {
   };
 }
 
-function normalizeFieldAssets(fields) {
+async function normalizeFieldAssets(db, fields) {
   if (!fields || typeof fields !== 'object') return {};
   const entries = Object.entries(fields).slice(0, 50);
   const out = {};
@@ -61,10 +61,17 @@ function normalizeFieldAssets(fields) {
         if (buf.length > 2 * 1024 * 1024) {
           throw new Error('Signature image exceeds 2MB limit');
         }
-        const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+        const rawExt = match[1].toLowerCase();
+        const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
         const fileName = `sig-${crypto.randomUUID()}.${ext}`;
         const destPath = path.join(UPLOADS_DIR, fileName);
-        fs.writeFileSync(destPath, buf);
+        await saveStoredFile(db, {
+          folder: 'uploads',
+          fileName,
+          mimeType: `image/${rawExt}`,
+          buffer: buf,
+          diskPath: destPath,
+        });
         out[cleanKey] = `/uploads/${fileName}`;
         continue;
       }
@@ -74,7 +81,7 @@ function normalizeFieldAssets(fields) {
   return out;
 }
 
-function issueSingleRecord({ db, keyRow, template, recipientName, issuerName, issueDate, fields }) {
+async function issueSingleRecord({ db, keyRow, template, recipientName, issuerName, issueDate, fields }) {
   const cleanRecipient = String(recipientName || '').trim().slice(0, 200);
   if (!cleanRecipient) {
     throw new Error('Recipient name is required');
@@ -83,12 +90,12 @@ function issueSingleRecord({ db, keyRow, template, recipientName, issuerName, is
   const cleanIssuer = String(issuerName || '').trim().slice(0, 200);
 
   let id = generateCertificateId(cleanDate);
-  while (db.prepare('SELECT 1 FROM certificates WHERE id = ?').get(id)) {
+  while (await db.get('SELECT 1 AS x FROM certificates WHERE id = ?', [id])) {
     id = generateCertificateId(cleanDate);
   }
 
   const now = new Date().toISOString();
-  const cleanFields = normalizeFieldAssets(fields);
+  const cleanFields = await normalizeFieldAssets(db, fields);
 
   const payloadObj = {
     v: 1,
@@ -104,44 +111,49 @@ function issueSingleRecord({ db, keyRow, template, recipientName, issuerName, is
 
   const { payloadJson, signature, token } = signCertificatePayload(payloadObj, keyRow);
 
-  db.prepare(`
-    INSERT INTO certificates (
+  await db.run(
+    `INSERT INTO certificates (
       id, template_id, recipient_name, issuer_name, issue_date,
       fields_json, payload_json, signature, token, kid, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
-  `).run(
-    id,
-    template.id,
-    cleanRecipient,
-    cleanIssuer,
-    cleanDate,
-    JSON.stringify(cleanFields),
-    payloadJson,
-    signature,
-    token,
-    keyRow.kid,
-    now
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    [
+      id,
+      template.id,
+      cleanRecipient,
+      cleanIssuer,
+      cleanDate,
+      JSON.stringify(cleanFields),
+      payloadJson,
+      signature,
+      token,
+      keyRow.kid,
+      now,
+    ]
   );
 
-  return db.prepare('SELECT * FROM certificates WHERE id = ?').get(id);
+  return db.get('SELECT * FROM certificates WHERE id = ?', [id]);
 }
 
-router.get('/stats', requireAdmin, (_req, res) => {
+router.get('/stats', requireAdmin, async (_req, res) => {
   const db = getDb();
-  const templatesCount = db.prepare('SELECT COUNT(*) AS c FROM templates').get().c;
-  const totalCerts = db.prepare('SELECT COUNT(*) AS c FROM certificates').get().c;
-  const activeCerts = db.prepare("SELECT COUNT(*) AS c FROM certificates WHERE status = 'active'").get().c;
-  const revokedCerts = db.prepare("SELECT COUNT(*) AS c FROM certificates WHERE status = 'revoked'").get().c;
-  const verifications = db.prepare('SELECT COUNT(*) AS c FROM verification_logs').get().c;
-  const recentCerts = db
-    .prepare(`
-      SELECT c.*, t.name AS template_name
-      FROM certificates c
-      LEFT JOIN templates t ON t.id = c.template_id
-      ORDER BY c.created_at DESC
-      LIMIT 8
-    `)
-    .all();
+  const templatesCount = Number((await db.get('SELECT COUNT(*) AS c FROM templates'))?.c || 0);
+  const totalCerts = Number((await db.get('SELECT COUNT(*) AS c FROM certificates'))?.c || 0);
+  const activeCerts = Number(
+    (await db.get("SELECT COUNT(*) AS c FROM certificates WHERE status = 'active'"))?.c || 0
+  );
+  const revokedCerts = Number(
+    (await db.get("SELECT COUNT(*) AS c FROM certificates WHERE status = 'revoked'"))?.c || 0
+  );
+  const verifications = Number(
+    (await db.get('SELECT COUNT(*) AS c FROM verification_logs'))?.c || 0
+  );
+  const recentCerts = await db.all(`
+    SELECT c.*, t.name AS template_name
+    FROM certificates c
+    LEFT JOIN templates t ON t.id = c.template_id
+    ORDER BY c.created_at DESC
+    LIMIT 8
+  `);
 
   res.json({
     templatesCount,
@@ -153,18 +165,16 @@ router.get('/stats', requireAdmin, (_req, res) => {
   });
 });
 
-router.get('/logs', requireAdmin, (_req, res) => {
+router.get('/logs', requireAdmin, async (_req, res) => {
   const db = getDb();
-  const logs = db
-    .prepare('SELECT * FROM verification_logs ORDER BY checked_at DESC LIMIT 100')
-    .all();
+  const logs = await db.all('SELECT * FROM verification_logs ORDER BY checked_at DESC LIMIT 100');
   res.json(logs);
 });
 
-router.get('/keys', requireAdmin, (_req, res) => {
+router.get('/keys', requireAdmin, async (_req, res) => {
   const db = getDb();
-  ensureActiveSigningKey(db);
-  const rows = db.prepare('SELECT * FROM signing_keys ORDER BY created_at DESC').all();
+  await ensureActiveSigningKey(db);
+  const rows = await db.all('SELECT * FROM signing_keys ORDER BY created_at DESC');
   res.json(
     rows.map((r) => ({
       kid: r.kid,
@@ -178,9 +188,9 @@ router.get('/keys', requireAdmin, (_req, res) => {
   );
 });
 
-router.post('/keys/rotate', requireAdmin, (_req, res) => {
+router.post('/keys/rotate', requireAdmin, async (_req, res) => {
   const db = getDb();
-  const newKey = rotateSigningKey(db);
+  const newKey = await rotateSigningKey(db);
   res.status(201).json({
     kid: newKey.kid,
     algorithm: newKey.algorithm,
@@ -192,35 +202,39 @@ router.post('/keys/rotate', requireAdmin, (_req, res) => {
   });
 });
 
-router.get('/settings/public-url', requireAdmin, (req, res) => {
+router.get('/settings/public-url', requireAdmin, async (req, res) => {
   const db = getDb();
-  const saved = db.prepare("SELECT value FROM settings WHERE key = 'public_base_url'").get();
+  const saved = await db.get("SELECT value FROM settings WHERE key = 'public_base_url'");
   res.json({
     configuredUrl: saved?.value || '',
-    effectiveUrl: resolveNetworkBaseUrl(req, db),
+    effectiveUrl: await resolveNetworkBaseUrl(req, db),
     detectedLanIp: getLanIp(),
   });
 });
 
-router.put('/settings/public-url', requireAdmin, (req, res) => {
+router.put('/settings/public-url', requireAdmin, async (req, res) => {
   const db = getDb();
   const raw = String(req.body?.url || '').trim().replace(/\/+$/, '');
   if (!raw) {
-    db.prepare("DELETE FROM settings WHERE key = 'public_base_url'").run();
+    await db.run("DELETE FROM settings WHERE key = 'public_base_url'");
   } else {
     if (!/^https?:\/\//i.test(raw)) {
       return res.status(400).json({ error: 'URL must start with http:// or https://' });
     }
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('public_base_url', ?)").run(raw);
+    await db.run(
+      `INSERT INTO settings (key, value) VALUES ('public_base_url', ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+      [raw]
+    );
   }
   res.json({
     configuredUrl: raw,
-    effectiveUrl: resolveNetworkBaseUrl(req, db),
+    effectiveUrl: await resolveNetworkBaseUrl(req, db),
     detectedLanIp: getLanIp(),
   });
 });
 
-router.get('/', requireAdmin, (req, res) => {
+router.get('/', requireAdmin, async (req, res) => {
   const db = getDb();
   const search = String(req.query.q || '').trim();
   const status = String(req.query.status || 'all');
@@ -230,7 +244,9 @@ router.get('/', requireAdmin, (req, res) => {
   const params = [];
 
   if (search) {
-    conditions.push('(c.id LIKE ? OR c.recipient_name LIKE ? OR c.issuer_name LIKE ? OR c.fields_json LIKE ?)');
+    conditions.push(
+      '(LOWER(c.id) LIKE LOWER(?) OR LOWER(c.recipient_name) LIKE LOWER(?) OR LOWER(c.issuer_name) LIKE LOWER(?) OR LOWER(c.fields_json) LIKE LOWER(?))'
+    );
     const like = `%${search}%`;
     params.push(like, like, like, like);
   }
@@ -244,60 +260,66 @@ router.get('/', requireAdmin, (req, res) => {
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const rows = db
-    .prepare(`
-      SELECT c.*, t.name AS template_name
-      FROM certificates c
-      LEFT JOIN templates t ON t.id = c.template_id
-      ${whereClause}
-      ORDER BY c.created_at DESC
-      LIMIT 250
-    `)
-    .all(...params);
+  const rows = await db.all(
+    `SELECT c.*, t.name AS template_name
+     FROM certificates c
+     LEFT JOIN templates t ON t.id = c.template_id
+     ${whereClause}
+     ORDER BY c.created_at DESC
+     LIMIT 250`,
+    params
+  );
 
-  const baseUrl = resolvePublicBaseUrl(req);
+  const baseUrl = await resolvePublicBaseUrl(req);
   res.json(rows.map((r) => serializeCertificate(r, baseUrl)));
 });
 
-router.post('/issue', requireAdmin, (req, res) => {
+router.post('/issue', requireAdmin, async (req, res) => {
   const db = getDb();
   const idemKey = String(req.get('Idempotency-Key') || '').trim().slice(0, 128);
   if (idemKey) {
-    const existing = db.prepare('SELECT status_code, response_json FROM idempotency_keys WHERE key = ?').get(`issue:${idemKey}`);
+    const existing = await db.get(
+      'SELECT status_code, response_json FROM idempotency_keys WHERE key = ?',
+      [`issue:${idemKey}`]
+    );
     if (existing) {
       return res.status(existing.status_code).json(JSON.parse(existing.response_json));
     }
   }
 
   const { templateId, recipientName, issuerName, issueDate, fields } = req.body || {};
-  const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(templateId);
+  const template = await db.get('SELECT * FROM templates WHERE id = ?', [templateId]);
   if (!template) {
     return res.status(404).json({ error: 'Selected template not found' });
   }
 
-  const keyRow = ensureActiveSigningKey(db);
-  db.exec('BEGIN');
+  const keyRow = await ensureActiveSigningKey(db);
+  const baseUrl = await resolvePublicBaseUrl(req);
+
   try {
-    const cert = issueSingleRecord({
-      db,
-      keyRow,
-      template,
-      recipientName,
-      issuerName,
-      issueDate,
-      fields,
+    const body = await db.transaction(async (tx) => {
+      const cert = await issueSingleRecord({
+        db: tx,
+        keyRow,
+        template,
+        recipientName,
+        issuerName,
+        issueDate,
+        fields,
+      });
+      const result = serializeCertificate({ ...cert, template_name: template.name }, baseUrl);
+      if (idemKey) {
+        await tx.run(
+          `INSERT INTO idempotency_keys (key, status_code, response_json, created_at)
+           VALUES (?, 201, ?, ?)
+           ON CONFLICT (key) DO UPDATE SET status_code = excluded.status_code, response_json = excluded.response_json`,
+          [`issue:${idemKey}`, JSON.stringify(result), new Date().toISOString()]
+        );
+      }
+      return result;
     });
-    const baseUrl = resolvePublicBaseUrl(req);
-    const body = serializeCertificate({ ...cert, template_name: template.name }, baseUrl);
-    if (idemKey) {
-      db.prepare(
-        'INSERT OR REPLACE INTO idempotency_keys (key, status_code, response_json, created_at) VALUES (?, 201, ?, ?)'
-      ).run(`issue:${idemKey}`, JSON.stringify(body), new Date().toISOString());
-    }
-    db.exec('COMMIT');
     res.status(201).json(body);
   } catch (err) {
-    db.exec('ROLLBACK');
     res.status(400).json({ error: err.message || 'Failed to issue certificate' });
   }
 });
@@ -320,18 +342,21 @@ router.post('/parse-csv', requireAdmin, uploadCsv.single('file'), (req, res) => 
   }
 });
 
-router.post('/bulk', requireAdmin, (req, res) => {
+router.post('/bulk', requireAdmin, async (req, res) => {
   const db = getDb();
   const idemKey = String(req.get('Idempotency-Key') || '').trim().slice(0, 128);
   if (idemKey) {
-    const existing = db.prepare('SELECT status_code, response_json FROM idempotency_keys WHERE key = ?').get(`bulk:${idemKey}`);
+    const existing = await db.get(
+      'SELECT status_code, response_json FROM idempotency_keys WHERE key = ?',
+      [`bulk:${idemKey}`]
+    );
     if (existing) {
       return res.status(existing.status_code).json(JSON.parse(existing.response_json));
     }
   }
 
   const { templateId, items, defaultIssueDate, defaultIssuerName } = req.body || {};
-  const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(templateId);
+  const template = await db.get('SELECT * FROM templates WHERE id = ?', [templateId]);
   if (!template) {
     return res.status(404).json({ error: 'Selected template not found' });
   }
@@ -342,35 +367,38 @@ router.post('/bulk', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'Batch limit is 500 certificates per request' });
   }
 
-  const keyRow = ensureActiveSigningKey(db);
-  const baseUrl = resolvePublicBaseUrl(req);
-  const issued = [];
+  const keyRow = await ensureActiveSigningKey(db);
+  const baseUrl = await resolvePublicBaseUrl(req);
 
-  db.exec('BEGIN');
   try {
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const cert = issueSingleRecord({
-        db,
-        keyRow,
-        template,
-        recipientName: item.recipientName,
-        issuerName: item.issuerName ?? defaultIssuerName ?? '',
-        issueDate: item.issueDate || defaultIssueDate || new Date().toISOString().slice(0, 10),
-        fields: item.fields || {},
-      });
-      issued.push(serializeCertificate({ ...cert, template_name: template.name }, baseUrl));
-    }
-    const body = { count: issued.length, certificates: issued };
-    if (idemKey) {
-      db.prepare(
-        'INSERT OR REPLACE INTO idempotency_keys (key, status_code, response_json, created_at) VALUES (?, 201, ?, ?)'
-      ).run(`bulk:${idemKey}`, JSON.stringify(body), new Date().toISOString());
-    }
-    db.exec('COMMIT');
+    const body = await db.transaction(async (tx) => {
+      const issued = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const cert = await issueSingleRecord({
+          db: tx,
+          keyRow,
+          template,
+          recipientName: item.recipientName,
+          issuerName: item.issuerName ?? defaultIssuerName ?? '',
+          issueDate: item.issueDate || defaultIssueDate || new Date().toISOString().slice(0, 10),
+          fields: item.fields || {},
+        });
+        issued.push(serializeCertificate({ ...cert, template_name: template.name }, baseUrl));
+      }
+      const result = { count: issued.length, certificates: issued };
+      if (idemKey) {
+        await tx.run(
+          `INSERT INTO idempotency_keys (key, status_code, response_json, created_at)
+           VALUES (?, 201, ?, ?)
+           ON CONFLICT (key) DO UPDATE SET status_code = excluded.status_code, response_json = excluded.response_json`,
+          [`bulk:${idemKey}`, JSON.stringify(result), new Date().toISOString()]
+        );
+      }
+      return result;
+    });
     res.status(201).json(body);
   } catch (err) {
-    db.exec('ROLLBACK');
     res.status(400).json({ error: err.message || 'Bulk issuance failed' });
   }
 });
@@ -382,14 +410,14 @@ router.post('/bulk-zip', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'certificateIds array is required' });
   }
 
-  const baseUrl = resolvePublicBaseUrl(req);
+  const baseUrl = await resolvePublicBaseUrl(req);
   const zip = new JSZip();
   const manifestLines = ['certificate_id,recipient_name,issue_date,issuer_name,status,verification_url,signed_token'];
 
   for (const certId of certificateIds.slice(0, 200)) {
-    const cert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(certId);
+    const cert = await db.get('SELECT * FROM certificates WHERE id = ?', [certId]);
     if (!cert) continue;
-    const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(cert.template_id);
+    const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
     if (!template) continue;
 
     const verificationUrl = buildVerificationUrl(baseUrl, cert);
@@ -426,13 +454,13 @@ router.post('/bulk-zip', requireAdmin, async (req, res) => {
 
 router.get('/:id/pdf', requireAdmin, async (req, res) => {
   const db = getDb();
-  const cert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(req.params.id);
+  const cert = await db.get('SELECT * FROM certificates WHERE id = ?', [req.params.id]);
   if (!cert) return res.status(404).json({ error: 'Certificate not found' });
 
-  const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(cert.template_id);
+  const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
   if (!template) return res.status(404).json({ error: 'Associated template not found' });
 
-  const baseUrl = resolvePublicBaseUrl(req);
+  const baseUrl = await resolvePublicBaseUrl(req);
   const verificationUrl = buildVerificationUrl(baseUrl, cert);
   const pdfBuf = await generateCertificatePdf({ template, certificate: cert, verificationUrl, db });
 
@@ -442,32 +470,34 @@ router.get('/:id/pdf', requireAdmin, async (req, res) => {
   res.send(pdfBuf);
 });
 
-router.post('/:id/revoke', requireAdmin, (req, res) => {
+router.post('/:id/revoke', requireAdmin, async (req, res) => {
   const db = getDb();
-  const cert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(req.params.id);
+  const cert = await db.get('SELECT * FROM certificates WHERE id = ?', [req.params.id]);
   if (!cert) return res.status(404).json({ error: 'Certificate not found' });
 
   const reason = String(req.body?.reason || 'Revoked by administrator').trim();
   const now = new Date().toISOString();
-  db.prepare(
-    "UPDATE certificates SET status = 'revoked', revoked_at = ?, revocation_reason = ? WHERE id = ?"
-  ).run(now, reason, cert.id);
+  await db.run(
+    "UPDATE certificates SET status = 'revoked', revoked_at = ?, revocation_reason = ? WHERE id = ?",
+    [now, reason, cert.id]
+  );
 
-  const updated = db.prepare('SELECT * FROM certificates WHERE id = ?').get(cert.id);
-  res.json(serializeCertificate(updated, resolvePublicBaseUrl(req)));
+  const updated = await db.get('SELECT * FROM certificates WHERE id = ?', [cert.id]);
+  res.json(serializeCertificate(updated, await resolvePublicBaseUrl(req)));
 });
 
-router.post('/:id/reinstate', requireAdmin, (req, res) => {
+router.post('/:id/reinstate', requireAdmin, async (req, res) => {
   const db = getDb();
-  const cert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(req.params.id);
+  const cert = await db.get('SELECT * FROM certificates WHERE id = ?', [req.params.id]);
   if (!cert) return res.status(404).json({ error: 'Certificate not found' });
 
-  db.prepare(
-    "UPDATE certificates SET status = 'active', revoked_at = NULL, revocation_reason = NULL WHERE id = ?"
-  ).run(cert.id);
+  await db.run(
+    "UPDATE certificates SET status = 'active', revoked_at = NULL, revocation_reason = NULL WHERE id = ?",
+    [cert.id]
+  );
 
-  const updated = db.prepare('SELECT * FROM certificates WHERE id = ?').get(cert.id);
-  res.json(serializeCertificate(updated, resolvePublicBaseUrl(req)));
+  const updated = await db.get('SELECT * FROM certificates WHERE id = ?', [cert.id]);
+  res.json(serializeCertificate(updated, await resolvePublicBaseUrl(req)));
 });
 
 export default router;
