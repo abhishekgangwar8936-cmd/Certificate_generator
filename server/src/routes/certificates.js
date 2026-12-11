@@ -50,31 +50,37 @@ function serializeCertificate(row, baseUrl) {
 
 function normalizeFieldAssets(fields) {
   if (!fields || typeof fields !== 'object') return {};
+  const entries = Object.entries(fields).slice(0, 50);
   const out = {};
-  for (const [k, v] of Object.entries(fields)) {
+  for (const [k, v] of entries) {
+    const cleanKey = String(k).slice(0, 100);
     if (typeof v === 'string' && v.startsWith('data:image/')) {
       const match = v.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
       if (match) {
+        const buf = Buffer.from(match[2], 'base64');
+        if (buf.length > 2 * 1024 * 1024) {
+          throw new Error('Signature image exceeds 2MB limit');
+        }
         const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
         const fileName = `sig-${crypto.randomUUID()}.${ext}`;
         const destPath = path.join(UPLOADS_DIR, fileName);
-        fs.writeFileSync(destPath, Buffer.from(match[2], 'base64'));
-        out[k] = `/uploads/${fileName}`;
+        fs.writeFileSync(destPath, buf);
+        out[cleanKey] = `/uploads/${fileName}`;
         continue;
       }
     }
-    out[k] = v;
+    out[cleanKey] = v === undefined || v === null ? '' : String(v).slice(0, 1000);
   }
   return out;
 }
 
 function issueSingleRecord({ db, keyRow, template, recipientName, issuerName, issueDate, fields }) {
-  const cleanRecipient = String(recipientName || '').trim();
+  const cleanRecipient = String(recipientName || '').trim().slice(0, 200);
   if (!cleanRecipient) {
     throw new Error('Recipient name is required');
   }
-  const cleanDate = String(issueDate || new Date().toISOString().slice(0, 10)).trim();
-  const cleanIssuer = String(issuerName || '').trim();
+  const cleanDate = String(issueDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 32);
+  const cleanIssuer = String(issuerName || '').trim().slice(0, 200);
 
   let id = generateCertificateId(cleanDate);
   while (db.prepare('SELECT 1 FROM certificates WHERE id = ?').get(id)) {
@@ -255,6 +261,14 @@ router.get('/', requireAdmin, (req, res) => {
 
 router.post('/issue', requireAdmin, (req, res) => {
   const db = getDb();
+  const idemKey = String(req.get('Idempotency-Key') || '').trim().slice(0, 128);
+  if (idemKey) {
+    const existing = db.prepare('SELECT status_code, response_json FROM idempotency_keys WHERE key = ?').get(`issue:${idemKey}`);
+    if (existing) {
+      return res.status(existing.status_code).json(JSON.parse(existing.response_json));
+    }
+  }
+
   const { templateId, recipientName, issuerName, issueDate, fields } = req.body || {};
   const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(templateId);
   if (!template) {
@@ -262,6 +276,7 @@ router.post('/issue', requireAdmin, (req, res) => {
   }
 
   const keyRow = ensureActiveSigningKey(db);
+  db.exec('BEGIN');
   try {
     const cert = issueSingleRecord({
       db,
@@ -273,8 +288,16 @@ router.post('/issue', requireAdmin, (req, res) => {
       fields,
     });
     const baseUrl = resolvePublicBaseUrl(req);
-    res.status(201).json(serializeCertificate({ ...cert, template_name: template.name }, baseUrl));
+    const body = serializeCertificate({ ...cert, template_name: template.name }, baseUrl);
+    if (idemKey) {
+      db.prepare(
+        'INSERT OR REPLACE INTO idempotency_keys (key, status_code, response_json, created_at) VALUES (?, 201, ?, ?)'
+      ).run(`issue:${idemKey}`, JSON.stringify(body), new Date().toISOString());
+    }
+    db.exec('COMMIT');
+    res.status(201).json(body);
   } catch (err) {
+    db.exec('ROLLBACK');
     res.status(400).json({ error: err.message || 'Failed to issue certificate' });
   }
 });
@@ -299,6 +322,14 @@ router.post('/parse-csv', requireAdmin, uploadCsv.single('file'), (req, res) => 
 
 router.post('/bulk', requireAdmin, (req, res) => {
   const db = getDb();
+  const idemKey = String(req.get('Idempotency-Key') || '').trim().slice(0, 128);
+  if (idemKey) {
+    const existing = db.prepare('SELECT status_code, response_json FROM idempotency_keys WHERE key = ?').get(`bulk:${idemKey}`);
+    if (existing) {
+      return res.status(existing.status_code).json(JSON.parse(existing.response_json));
+    }
+  }
+
   const { templateId, items, defaultIssueDate, defaultIssuerName } = req.body || {};
   const template = db.prepare('SELECT * FROM templates WHERE id = ?').get(templateId);
   if (!template) {
@@ -330,8 +361,14 @@ router.post('/bulk', requireAdmin, (req, res) => {
       });
       issued.push(serializeCertificate({ ...cert, template_name: template.name }, baseUrl));
     }
+    const body = { count: issued.length, certificates: issued };
+    if (idemKey) {
+      db.prepare(
+        'INSERT OR REPLACE INTO idempotency_keys (key, status_code, response_json, created_at) VALUES (?, 201, ?, ?)'
+      ).run(`bulk:${idemKey}`, JSON.stringify(body), new Date().toISOString());
+    }
     db.exec('COMMIT');
-    res.status(201).json({ count: issued.length, certificates: issued });
+    res.status(201).json(body);
   } catch (err) {
     db.exec('ROLLBACK');
     res.status(400).json({ error: err.message || 'Bulk issuance failed' });
@@ -360,7 +397,11 @@ router.post('/bulk-zip', requireAdmin, async (req, res) => {
     const safeName = cert.recipient_name.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40) || 'recipient';
     zip.file(`${safeName}_${cert.id}.pdf`, pdfBuf);
 
-    const escapeCsv = (val) => `"${String(val || '').replace(/"/g, '""')}"`;
+    const escapeCsv = (val) => {
+      const raw = String(val || '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     manifestLines.push(
       [
         cert.id,

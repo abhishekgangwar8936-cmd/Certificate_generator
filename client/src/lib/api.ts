@@ -9,20 +9,38 @@ import type {
   VerificationResult,
 } from '../types';
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const isFormData = options.body instanceof FormData;
+async function request<T>(
+  url: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs = 30_000, ...fetchOpts } = options;
+  const isFormData = fetchOpts.body instanceof FormData;
   const headers: Record<string, string> = isFormData
     ? {}
     : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: 'include',
+      ...fetchOpts,
+      signal: controller.signal,
+      headers: {
+        ...headers,
+        ...(fetchOpts.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out. Please try again.');
+    }
+    throw new Error('Network error: unable to reach server.');
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
@@ -104,16 +122,20 @@ export const api = {
       if (params.templateId) qs.set('templateId', params.templateId);
       return request<Certificate[]>(`/api/certificates?${qs.toString()}`);
     },
-    issue: (payload: {
-      templateId: string;
-      recipientName: string;
-      issuerName: string;
-      issueDate: string;
-      fields: Record<string, string>;
-      publicBaseUrl?: string;
-    }) =>
+    issue: (
+      payload: {
+        templateId: string;
+        recipientName: string;
+        issuerName: string;
+        issueDate: string;
+        fields: Record<string, string>;
+        publicBaseUrl?: string;
+      },
+      idempotencyKey?: string
+    ) =>
       request<Certificate>('/api/certificates/issue', {
         method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(payload),
       }),
     parseCsv: (fileOrText: File | string) => {
@@ -130,28 +152,45 @@ export const api = {
         { method: 'POST', body: fd }
       );
     },
-    bulkIssue: (payload: {
-      templateId: string;
-      items: Array<{
-        recipientName: string;
-        issuerName?: string;
-        issueDate?: string;
-        fields: Record<string, string>;
-      }>;
-      defaultIssueDate?: string;
-      defaultIssuerName?: string;
-    }) =>
+    bulkIssue: (
+      payload: {
+        templateId: string;
+        items: Array<{
+          recipientName: string;
+          issuerName?: string;
+          issueDate?: string;
+          fields: Record<string, string>;
+        }>;
+        defaultIssueDate?: string;
+        defaultIssuerName?: string;
+      },
+      idempotencyKey?: string
+    ) =>
       request<{ count: number; certificates: Certificate[] }>('/api/certificates/bulk', {
         method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(payload),
       }),
     downloadBulkZip: async (certificateIds: string[]) => {
-      const res = await fetch('/api/certificates/bulk-zip', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ certificateIds }),
-      });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90_000);
+      let res: Response;
+      try {
+        res = await fetch('/api/certificates/bulk-zip', {
+          method: 'POST',
+          credentials: 'include',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ certificateIds }),
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('ZIP export timed out. Try exporting fewer certificates at once.');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
       if (!res.ok) throw new Error('Failed to generate ZIP bundle');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

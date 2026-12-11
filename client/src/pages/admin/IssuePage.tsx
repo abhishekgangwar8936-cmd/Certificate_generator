@@ -38,6 +38,7 @@ export const IssuePage: React.FC = () => {
   const [issuing, setIssuing] = useState(false);
   const [issuedCert, setIssuedCert] = useState<Certificate | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [singleIdemKey, setSingleIdemKey] = useState(() => crypto.randomUUID());
 
   // Bulk CSV state
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
@@ -46,6 +47,7 @@ export const IssuePage: React.FC = () => {
   const [bulkDefaultDate, setBulkDefaultDate] = useState(() => getTodayIsoDate());
   const [bulkDefaultIssuer, setBulkDefaultIssuer] = useState('');
   const [bulkResult, setBulkResult] = useState<Certificate[] | null>(null);
+  const [bulkIdemKey, setBulkIdemKey] = useState(() => crypto.randomUUID());
   const [downloadingZip, setDownloadingZip] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
@@ -97,14 +99,18 @@ export const IssuePage: React.FC = () => {
     setError(null);
     setIssuing(true);
     try {
-      const cert = await api.certificates.issue({
-        templateId: selectedTemplate.id,
-        recipientName,
-        issuerName,
-        issueDate,
-        fields: fieldValues,
-      });
+      const cert = await api.certificates.issue(
+        {
+          templateId: selectedTemplate.id,
+          recipientName,
+          issuerName,
+          issueDate,
+          fields: fieldValues,
+        },
+        singleIdemKey
+      );
       setIssuedCert(cert);
+      setSingleIdemKey(crypto.randomUUID());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue certificate');
     } finally {
@@ -132,6 +138,7 @@ export const IssuePage: React.FC = () => {
       const parsed = await api.certificates.parseCsv(file);
       setCsvHeaders(parsed.headers);
       setCsvRows(parsed.rows);
+      setBulkIdemKey(crypto.randomUUID());
 
       // Auto-map matching headers (case-insensitive)
       const autoMap: Record<string, string> = {};
@@ -176,13 +183,17 @@ export const IssuePage: React.FC = () => {
         };
       });
 
-      const res = await api.certificates.bulkIssue({
-        templateId: selectedTemplate.id,
-        items,
-        defaultIssueDate: bulkDefaultDate,
-        defaultIssuerName: bulkDefaultIssuer,
-      });
+      const res = await api.certificates.bulkIssue(
+        {
+          templateId: selectedTemplate.id,
+          items,
+          defaultIssueDate: bulkDefaultDate,
+          defaultIssuerName: bulkDefaultIssuer,
+        },
+        bulkIdemKey
+      );
       setBulkResult(res.certificates);
+      setBulkIdemKey(crypto.randomUUID());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bulk issuance failed');
     } finally {
