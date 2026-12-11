@@ -60,7 +60,7 @@ async function scanQrFromFile(file: File): Promise<string> {
       canvas.height = Math.round(vp.height);
       const ctx = canvas.getContext('2d');
       if (!ctx) continue;
-      await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
       const decoded = await decodeQrFromCanvas(canvas);
       if (decoded) return decoded;
     }

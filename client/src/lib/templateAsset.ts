@@ -29,7 +29,7 @@ export async function processUploadedTemplateFile(file: File): Promise<Processed
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to create canvas context for PDF preview');
 
-    await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
+    await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
     const previewDataUrl = canvas.toDataURL('image/png');
     const renderImageBlob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((blob) => resolve(blob), 'image/png')
