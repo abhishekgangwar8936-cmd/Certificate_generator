@@ -1,0 +1,301 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import QRCode from 'qrcode';
+import { UPLOADS_DIR } from './config.js';
+import { formatDisplayDate } from './dateFormat.js';
+
+function normalizeQrHexColor(value, fallback) {
+  if (!value) return fallback;
+  const raw = String(value).trim().toLowerCase();
+  if (raw === 'white') return '#ffffff';
+  if (raw === 'black') return '#000000';
+  if (raw === 'transparent') return '#00000000';
+  if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(raw)) {
+    return raw;
+  }
+  return fallback;
+}
+
+function hexToRgbColor(hex) {
+  const clean = String(hex || '#111827').replace('#', '');
+  const full = clean.length === 3
+    ? clean.split('').map((c) => c + c).join('')
+    : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  return rgb(
+    Number.isFinite(r) ? r : 0,
+    Number.isFinite(g) ? g : 0,
+    Number.isFinite(b) ? b : 0
+  );
+}
+
+function resolveStandardFont(fontFamily, fontWeight, fontStyle) {
+  const bold = fontWeight === 'bold' || Number(fontWeight) >= 600;
+  const italic = fontStyle === 'italic';
+
+  if (fontFamily === 'serif') {
+    if (bold && italic) return StandardFonts.TimesRomanBoldItalic;
+    if (bold) return StandardFonts.TimesRomanBold;
+    if (italic) return StandardFonts.TimesRomanItalic;
+    return StandardFonts.TimesRoman;
+  }
+  if (fontFamily === 'mono') {
+    if (bold && italic) return StandardFonts.CourierBoldOblique;
+    if (bold) return StandardFonts.CourierBold;
+    if (italic) return StandardFonts.CourierOblique;
+    return StandardFonts.Courier;
+  }
+  // sans or fallback
+  if (bold && italic) return StandardFonts.HelveticaBoldOblique;
+  if (bold) return StandardFonts.HelveticaBold;
+  if (italic) return StandardFonts.HelveticaOblique;
+  return StandardFonts.Helvetica;
+}
+
+function resolveFieldText(field, certificate) {
+  const fieldValues = JSON.parse(certificate.fields_json || '{}');
+  if (field.type === 'certificate_id') {
+    return certificate.id;
+  }
+  if (field.type === 'recipient_name') {
+    return certificate.recipient_name || '';
+  }
+  if (field.type === 'issue_date') {
+    return formatDisplayDate(certificate.issue_date, field.dateFormat || 'MMMM D, YYYY');
+  }
+  if (field.type === 'static_text') {
+    return field.staticText || field.label || '';
+  }
+  const raw = fieldValues[field.key];
+  if (raw !== undefined && raw !== null) return String(raw);
+  return '';
+}
+
+function wrapTextLines(text, font, fontSize, maxWidth) {
+  if (!text) return [];
+  const paragraphs = String(text).split(/\r?\n/);
+  const lines = [];
+
+  for (const para of paragraphs) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push('');
+      continue;
+    }
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+  }
+  return lines;
+}
+
+export async function generateCertificatePdf({ template, certificate, verificationUrl, db }) {
+  const fields = JSON.parse(template.fields_json || '[]');
+  const isPdfTemplate = template.mime_type === 'application/pdf';
+
+  let pdfDoc;
+  let page;
+
+  if (isPdfTemplate) {
+    const pdfBytes = fs.readFileSync(template.file_path);
+    pdfDoc = await PDFDocument.load(pdfBytes);
+    page = pdfDoc.getPages()[0];
+  } else {
+    pdfDoc = await PDFDocument.create();
+    const assetPath = template.render_image_path || template.file_path;
+    const imgBytes = fs.readFileSync(assetPath);
+    const isJpeg =
+      !template.render_image_path &&
+      (template.mime_type === 'image/jpeg' || template.mime_type === 'image/jpg');
+
+    const embeddedImg = isJpeg
+      ? await pdfDoc.embedJpg(imgBytes)
+      : await pdfDoc.embedPng(imgBytes);
+
+    const pageWidth = Number(template.width) || embeddedImg.width;
+    const pageHeight = Number(template.height) || embeddedImg.height;
+    page = pdfDoc.addPage([pageWidth, pageHeight]);
+    page.drawImage(embeddedImg, {
+      x: 0,
+      y: 0,
+      width: pageWidth,
+      height: pageHeight,
+    });
+  }
+
+  pdfDoc.registerFontkit(fontkit);
+  const { width: pageWidth, height: pageHeight } = page.getSize();
+  const fontCache = new Map();
+
+  async function getFont(field) {
+    if (field.customFontId && db) {
+      const cacheKey = `custom:${field.customFontId}`;
+      if (fontCache.has(cacheKey)) return fontCache.get(cacheKey);
+      const customFont = db.prepare('SELECT * FROM custom_fonts WHERE id = ?').get(field.customFontId);
+      if (customFont && fs.existsSync(customFont.file_path)) {
+        const fontBytes = fs.readFileSync(customFont.file_path);
+        const embedded = await pdfDoc.embedFont(fontBytes);
+        fontCache.set(cacheKey, embedded);
+        return embedded;
+      }
+    }
+    const stdName = resolveStandardFont(field.fontFamily, field.fontWeight, field.fontStyle);
+    if (fontCache.has(stdName)) return fontCache.get(stdName);
+    const embedded = await pdfDoc.embedFont(stdName);
+    fontCache.set(stdName, embedded);
+    return embedded;
+  }
+
+  for (const field of fields) {
+    const boxX = (field.x || 0) * pageWidth;
+    const boxYTop = (field.y || 0) * pageHeight;
+    const boxW = Math.max(10, (field.width || 0.2) * pageWidth);
+    const boxH = Math.max(10, (field.height || 0.06) * pageHeight);
+    const boxYBottom = pageHeight - boxYTop - boxH;
+
+    if (field.type === 'qr_code') {
+      const qrSize = Math.min(boxW, boxH);
+      const qrX = boxX + (boxW - qrSize) / 2;
+      const qrY = boxYBottom + (boxH - qrSize) / 2;
+
+      const qrBuffer = await QRCode.toBuffer(verificationUrl, {
+        type: 'png',
+        width: 512,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+        color: {
+          dark: normalizeQrHexColor(field.color, '#0f172a'),
+          light: normalizeQrHexColor(field.qrBackground, '#ffffff'),
+        },
+      });
+      const qrImg = await pdfDoc.embedPng(qrBuffer);
+      page.drawImage(qrImg, {
+        x: qrX,
+        y: qrY,
+        width: qrSize,
+        height: qrSize,
+      });
+      continue;
+    }
+
+    if (field.type === 'signature') {
+      const fieldValues = JSON.parse(certificate.fields_json || '{}');
+      const sigSource = String(fieldValues[field.key] || field.signatureImageUrl || '').trim();
+      if (!sigSource) continue;
+
+      let imgBytes = null;
+      let isJpg = false;
+
+      if (sigSource.startsWith('/uploads/')) {
+        const safeFile = path.basename(sigSource);
+        const fullPath = path.join(UPLOADS_DIR, safeFile);
+        if (fs.existsSync(fullPath)) {
+          imgBytes = fs.readFileSync(fullPath);
+          isJpg = /\.jpe?g$/i.test(safeFile);
+        }
+      } else if (sigSource.startsWith('data:image/')) {
+        const match = sigSource.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+        if (match) {
+          imgBytes = Buffer.from(match[2], 'base64');
+          isJpg = /jpe?g/i.test(match[1]);
+        }
+      }
+
+      if (imgBytes) {
+        const sigImg = isJpg ? await pdfDoc.embedJpg(imgBytes) : await pdfDoc.embedPng(imgBytes);
+        const scale = Math.min(boxW / sigImg.width, boxH / sigImg.height);
+        const drawW = sigImg.width * scale;
+        const drawH = sigImg.height * scale;
+        const drawX = boxX + (boxW - drawW) / 2;
+        const drawY = boxYBottom + (boxH - drawH) / 2;
+        page.drawImage(sigImg, { x: drawX, y: drawY, width: drawW, height: drawH });
+        continue;
+      }
+
+      // Fallback: draw text signature in italic serif
+      const sigFont = await getFont({ ...field, fontFamily: field.fontFamily || 'serif', fontStyle: 'italic' });
+      let sigSize = Math.max(8, (field.fontSizeRatio || 0.03) * pageWidth);
+      while (sigSize > 8 && sigFont.widthOfTextAtSize(sigSource, sigSize) > boxW) {
+        sigSize -= 0.5;
+      }
+      const textW = sigFont.widthOfTextAtSize(sigSource, sigSize);
+      const align = field.align || 'center';
+      const drawX = align === 'left' ? boxX : align === 'right' ? boxX + boxW - textW : boxX + (boxW - textW) / 2;
+      const ascent = sigFont.heightAtSize(sigSize, { descender: false });
+      const drawY = boxYBottom + (boxH - ascent) / 2;
+      page.drawText(sigSource, {
+        x: drawX,
+        y: drawY,
+        size: sigSize,
+        font: sigFont,
+        color: hexToRgbColor(field.color || '#0f172a'),
+      });
+      continue;
+    }
+
+    const rawText = resolveFieldText(field, certificate);
+    if (!rawText) continue;
+
+    const text = field.uppercase ? rawText.toUpperCase() : rawText;
+    const font = await getFont(field);
+    let fontSize = Math.max(6, (field.fontSizeRatio || 0.03) * pageWidth);
+    const color = hexToRgbColor(field.color || '#111827');
+    const align = field.align || 'center';
+
+    let lines = wrapTextLines(text, font, fontSize, boxW);
+    const lineHeightFactor = 1.2;
+
+    // Shrink-to-fit if single-line or overflowing box height/width
+    while (
+      fontSize > 6 &&
+      (lines.some((l) => font.widthOfTextAtSize(l, fontSize) > boxW) ||
+        lines.length * fontSize * lineHeightFactor > boxH * 1.15)
+    ) {
+      fontSize -= 0.5;
+      lines = wrapTextLines(text, font, fontSize, boxW);
+    }
+
+    const lineHeight = fontSize * lineHeightFactor;
+    const totalTextHeight = lines.length * lineHeight;
+    const ascent = font.heightAtSize(fontSize, { descender: false });
+    const startBaselineY =
+      boxYBottom + boxH / 2 + totalTextHeight / 2 - ascent * 0.9;
+
+    lines.forEach((line, idx) => {
+      const lineWidth = font.widthOfTextAtSize(line, fontSize);
+      let drawX = boxX;
+      if (align === 'center') {
+        drawX = boxX + (boxW - lineWidth) / 2;
+      } else if (align === 'right') {
+        drawX = boxX + boxW - lineWidth;
+      }
+      const drawY = startBaselineY - idx * lineHeight;
+      page.drawText(line, {
+        x: drawX,
+        y: drawY,
+        size: fontSize,
+        font,
+        color,
+      });
+    });
+  }
+
+  pdfDoc.setTitle(`Certificate ${certificate.id} - ${certificate.recipient_name}`);
+  pdfDoc.setSubject(`Verifiable Certificate issued to ${certificate.recipient_name}`);
+  pdfDoc.setCreator('CertVerify Studio');
+
+  const bytes = await pdfDoc.save();
+  return Buffer.from(bytes);
+}

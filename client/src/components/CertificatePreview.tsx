@@ -1,0 +1,193 @@
+import React, { useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import type { CustomFont, Template, TemplateField } from '../types';
+import {
+  ensureCustomFontsLoaded,
+  resolveCssFontFamily,
+  resolvePreviewFieldValue,
+} from '../lib/templateAsset';
+
+interface CertificatePreviewProps {
+  template: Pick<Template, 'width' | 'height' | 'fileUrl' | 'renderImageUrl' | 'fields'>;
+  previewImageSrc?: string;
+  values: {
+    certificateId?: string;
+    recipientName?: string;
+    issueDate?: string;
+    fields?: Record<string, string>;
+  };
+  verificationUrl?: string;
+  customFonts?: CustomFont[];
+  className?: string;
+}
+
+export const CertificatePreview: React.FC<CertificatePreviewProps> = ({
+  template,
+  previewImageSrc,
+  values,
+  verificationUrl = 'https://verify.example/demo',
+  customFonts = [],
+  className = '',
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(800);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  useEffect(() => {
+    if (customFonts.length > 0) {
+      ensureCustomFontsLoaded(customFonts);
+    }
+  }, [customFonts]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setContainerWidth(w);
+    };
+    updateWidth();
+    const obs = new ResizeObserver(updateWidth);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const qrField = template.fields.find((f) => f.type === 'qr_code');
+    if (!qrField) {
+      setQrDataUrl('');
+      return;
+    }
+    QRCode.toDataURL(verificationUrl, {
+      width: 256,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: qrField.color || '#0f172a',
+        light: qrField.qrBackground === 'transparent' ? '#00000000' : '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [template.fields, verificationUrl]);
+
+  const bgSrc = previewImageSrc || template.renderImageUrl || template.fileUrl;
+  const aspectRatio = `${template.width || 1200} / ${template.height || 850}`;
+
+  return (
+    <div
+      ref={containerRef}
+      style={{ aspectRatio }}
+      className={`relative w-full overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm select-none ${className}`}
+    >
+      <img
+        src={bgSrc}
+        alt="Certificate Template"
+        className="h-full w-full object-fill pointer-events-none"
+      />
+
+      {template.fields.map((field: TemplateField) => {
+        const boxStyle: React.CSSProperties = {
+          left: `${field.x * 100}%`,
+          top: `${field.y * 100}%`,
+          width: `${field.width * 100}%`,
+          height: `${field.height * 100}%`,
+        };
+
+        if (field.type === 'qr_code') {
+          return (
+            <div
+              key={field.id}
+              style={boxStyle}
+              className="absolute flex items-center justify-center"
+            >
+              {qrDataUrl && (
+                <img
+                  src={qrDataUrl}
+                  alt="QR Code"
+                  className="max-h-full max-w-full aspect-square object-contain"
+                />
+              )}
+            </div>
+          );
+        }
+
+        if (field.type === 'signature') {
+          const sigSource = String(
+            values.fields?.[field.key] || field.signatureImageUrl || ''
+          ).trim();
+          const isImage = sigSource.startsWith('/uploads/') || sigSource.startsWith('data:image/');
+          const sigFontPx = Math.max(8, (field.fontSizeRatio || 0.03) * containerWidth);
+
+          return (
+            <div
+              key={field.id}
+              style={{
+                ...boxStyle,
+                fontFamily: resolveCssFontFamily({ ...field, fontFamily: field.fontFamily || 'serif' }),
+                fontSize: `${sigFontPx}px`,
+                fontStyle: 'italic',
+                fontWeight: field.fontWeight,
+                color: field.color,
+                justifyContent:
+                  field.align === 'left'
+                    ? 'flex-start'
+                    : field.align === 'right'
+                      ? 'flex-end'
+                      : 'center',
+              }}
+              className="absolute flex items-center overflow-hidden"
+            >
+              {isImage ? (
+                <img
+                  src={sigSource}
+                  alt="Signature"
+                  className="max-h-full max-w-full object-contain"
+                />
+              ) : (
+                <span className="w-full truncate" style={{ textAlign: field.align }}>
+                  {sigSource}
+                </span>
+              )}
+            </div>
+          );
+        }
+
+        const text = resolvePreviewFieldValue(field, values);
+        const fontSizePx = Math.max(7, (field.fontSizeRatio || 0.03) * containerWidth);
+
+        return (
+          <div
+            key={field.id}
+            style={{
+              ...boxStyle,
+              fontFamily: resolveCssFontFamily(field),
+              fontSize: `${fontSizePx}px`,
+              fontWeight: field.fontWeight,
+              fontStyle: field.fontStyle,
+              color: field.color,
+              textAlign: field.align,
+              justifyContent:
+                field.align === 'left'
+                  ? 'flex-start'
+                  : field.align === 'right'
+                    ? 'flex-end'
+                    : 'center',
+              textTransform: field.uppercase ? 'uppercase' : 'none',
+              lineHeight: 1.2,
+            }}
+            className="absolute flex items-center overflow-hidden whitespace-pre-wrap break-words"
+          >
+            <span className="w-full">{text}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
