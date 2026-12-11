@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import jsQR from 'jsqr';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   FileText,
   Lock,
   Search,
@@ -110,12 +110,15 @@ function extractVerifyParams(raw: string): { id?: string; token?: string } {
 export const VerifyPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { certId: routeCertId } = useParams();
+  const navigate = useNavigate();
 
   const [lookupInput, setLookupInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<VerificationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showTech, setShowTech] = useState(false);
+
+  const hasDirectParam = Boolean(searchParams.get('token') || searchParams.get('id') || routeCertId);
+  const showingFocusedResult = Boolean(result || (hasDirectParam && (loading || error)));
 
   const runVerification = async (params: { id?: string; token?: string; method?: string }) => {
     setError(null);
@@ -166,6 +169,15 @@ export const VerifyPage: React.FC = () => {
     }
   };
 
+  const handleReset = () => {
+    setResult(null);
+    setError(null);
+    setLookupInput('');
+    if (hasDirectParam) {
+      navigate('/', { replace: true });
+    }
+  };
+
   const isVerified = result?.overallStatus === 'verified' || result?.overallStatus === 'signature_only';
   const isRevoked = result?.overallStatus === 'revoked';
 
@@ -179,74 +191,108 @@ export const VerifyPage: React.FC = () => {
 
       <header className="relative z-10 border-b border-[#E1E5EA] bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
-          <Link to="/" className="flex items-center">
+          <Link to="/" onClick={handleReset} className="flex items-center">
             <CertifyLogo />
           </Link>
 
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
-          >
-            <Lock className="h-3.5 w-3.5 text-[#1A73E8]" />
-            Admin Portal
-          </Link>
+          {showingFocusedResult ? (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#1A73E8]" />
+              Verify another
+            </button>
+          ) : (
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
+            >
+              <Lock className="h-3.5 w-3.5 text-[#1A73E8]" />
+              Admin Portal
+            </Link>
+          )}
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 py-14 space-y-7">
-        <div className="text-center space-y-2">
-          <h1 className="text-3xl font-bold tracking-tight text-[#1F1F1F] sm:text-4xl">
-            Verify a <span className="gemini-gradient-text">Certificate</span>
-          </h1>
-          <p className="text-sm text-[#5F6368]">
-            Enter a Certificate ID or upload a certificate file to check authenticity.
-          </p>
-        </div>
-
-        <div className="rounded-3xl border border-[#E1E5EA] bg-white p-5 sm:p-6 shadow-[0_2px_10px_rgba(26,115,232,0.06)] space-y-4">
-          <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6368]" />
-              <input
-                type="text"
-                value={lookupInput}
-                onChange={(e) => setLookupInput(e.target.value)}
-                placeholder="Certificate ID (e.g. CERT-2026-...) or QR link"
-                className="w-full rounded-full border border-[#DADCE0] bg-[#F8FAFD] pl-11 pr-4 py-3 text-sm text-[#1F1F1F] placeholder-[#80868B] focus:border-[#1A73E8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/15 transition"
-              />
+      <main className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 py-12 space-y-6">
+        {!showingFocusedResult && (
+          <>
+            <div className="text-center space-y-2">
+              <h1 className="text-3xl font-bold tracking-tight text-[#1F1F1F] sm:text-4xl">
+                Verify a <span className="gemini-gradient-text">Certificate</span>
+              </h1>
+              <p className="text-sm text-[#5F6368]">
+                Enter a Certificate ID or upload a certificate file to check authenticity.
+              </p>
             </div>
-            <button
-              type="submit"
-              disabled={loading || !lookupInput.trim()}
-              className="gemini-btn inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
-            >
-              {loading ? 'Checking...' : 'Verify'}
-            </button>
-          </form>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F3F4] pt-3.5">
-            <span className="text-xs text-[#5F6368]">Or scan QR directly from a PDF / image:</span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#DADCE0] bg-[#F8FAFD] px-3.5 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#E8F0FE] hover:border-[#AECBFA] hover:text-[#1967D2] transition">
-              <Upload className="h-3.5 w-3.5 text-[#1A73E8]" />
-              Upload PDF / Image
-              <input
-                type="file"
-                accept="application/pdf,image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleFileScan(f);
-                }}
-              />
-            </label>
+            <div className="rounded-3xl border border-[#E1E5EA] bg-white p-5 sm:p-6 shadow-[0_2px_10px_rgba(26,115,232,0.06)] space-y-4">
+              <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6368]" />
+                  <input
+                    type="text"
+                    value={lookupInput}
+                    onChange={(e) => setLookupInput(e.target.value)}
+                    placeholder="Certificate ID (e.g. CERT-2026-...) or QR link"
+                    className="w-full rounded-full border border-[#DADCE0] bg-[#F8FAFD] pl-11 pr-4 py-3 text-sm text-[#1F1F1F] placeholder-[#80868B] focus:border-[#1A73E8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/15 transition"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading || !lookupInput.trim()}
+                  className="gemini-btn inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
+                >
+                  {loading ? 'Checking...' : 'Verify'}
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F3F4] pt-3.5">
+                <span className="text-xs text-[#5F6368]">Or scan QR directly from a PDF / image:</span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#DADCE0] bg-[#F8FAFD] px-3.5 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#E8F0FE] hover:border-[#AECBFA] hover:text-[#1967D2] transition">
+                  <Upload className="h-3.5 w-3.5 text-[#1A73E8]" />
+                  Upload PDF / Image
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleFileScan(f);
+                    }}
+                  />
+                </label>
+              </div>
+
+              {error && (
+                <div className="rounded-2xl bg-[#FCE8E6] px-4 py-3 text-sm text-[#C5221F]">
+                  {error}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {showingFocusedResult && loading && !result && (
+          <div className="rounded-3xl border border-[#E1E5EA] bg-white p-10 text-center text-sm text-[#5F6368] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+            Verifying certificate...
           </div>
+        )}
 
-          {error && (
-            <div className="rounded-2xl bg-[#FCE8E6] px-4 py-3 text-sm text-[#C5221F]">
-              {error}
-            </div>
-          )}
-        </div>
+        {showingFocusedResult && error && !result && (
+          <div className="rounded-3xl border border-[#FAD2CF] bg-[#FCE8E6] p-6 text-center space-y-3">
+            <div className="text-sm font-medium text-[#C5221F]">{error}</div>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-full bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] border border-[#DADCE0] hover:bg-[#F1F3F4]"
+            >
+              Try another
+            </button>
+          </div>
+        )}
 
         {result && (
           <div className="rounded-3xl border border-[#E1E5EA] bg-white overflow-hidden shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
@@ -286,7 +332,7 @@ export const VerifyPage: React.FC = () => {
                   </div>
                   <div className="text-xs text-[#444746]">
                     {isVerified
-                      ? 'Verified by digital signature and registry record.'
+                      ? 'Verified authentic credential.'
                       : isRevoked
                         ? result.certificate?.revocationReason || 'Revoked by the issuer.'
                         : 'No matching valid certificate was found.'}
@@ -348,36 +394,6 @@ export const VerifyPage: React.FC = () => {
                 ))}
               </div>
             )}
-
-            {/* Collapsible Technical Proof */}
-            <div className="border-t border-[#F1F3F4] px-6 py-3.5 bg-[#F8FAFD]">
-              <button
-                type="button"
-                onClick={() => setShowTech((s) => !s)}
-                className="flex w-full items-center justify-between text-xs font-medium text-[#5F6368] hover:text-[#1F1F1F]"
-              >
-                <span>Verification Details (Signature &amp; Registry)</span>
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${showTech ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {showTech && (
-                <div className="mt-2.5 space-y-1 text-xs text-[#444746]">
-                  <div>
-                    Signature ({result.cryptographicProof.algorithm}):{' '}
-                    <strong>{result.signatureValid ? 'Valid' : 'Invalid'}</strong>
-                  </div>
-                  <div>
-                    Registry Status: <strong className="capitalize">{result.registryStatus}</strong>
-                  </div>
-                  {result.cryptographicProof.kid && (
-                    <div>
-                      Key ID: <span className="font-mono">{result.cryptographicProof.kid}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         )}
       </main>
