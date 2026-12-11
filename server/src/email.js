@@ -33,7 +33,8 @@ export function sha256Hex(value) {
 
 export function isEmailDeliveryConfigured() {
   return Boolean(
-    process.env.RESEND_API_KEY ||
+    process.env.BREVO_API_KEY ||
+      process.env.RESEND_API_KEY ||
       (process.env.SMTP_USER && process.env.SMTP_PASS)
   );
 }
@@ -73,6 +74,43 @@ export async function validateRealEmail(rawEmail) {
 }
 
 async function sendMail({ to, subject, html, text }) {
+  // 1. Brevo HTTP API (Port 443 HTTPS — works on Render Free tier, 300 emails/day free to any recipient)
+  if (process.env.BREVO_API_KEY) {
+    const senderEmail = (
+      process.env.EMAIL_FROM ||
+      process.env.SMTP_FROM ||
+      process.env.SMTP_USER ||
+      ''
+    )
+      .replace(/^.*<([^>]+)>$/, '$1')
+      .trim();
+    if (!senderEmail) {
+      throw new Error('Set EMAIL_FROM (or SMTP_USER) to your verified Brevo sender email.');
+    }
+
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY.trim(),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'Certify', email: senderEmail },
+        to: [{ email: to }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Brevo email error: ${errBody}`);
+    }
+    return;
+  }
+
+  // 2. Resend HTTP API (Port 443 HTTPS)
   if (process.env.RESEND_API_KEY) {
     const from = process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Certify <onboarding@resend.dev>';
     const res = await fetch('https://api.resend.com/emails', {
@@ -90,6 +128,7 @@ async function sendMail({ to, subject, html, text }) {
     return;
   }
 
+  // 3. Direct SMTP (note: Render Free tier blocks outbound ports 25/465/587)
   if (process.env.SMTP_USER && process.env.SMTP_PASS) {
     const user = process.env.SMTP_USER.trim();
     const host =
@@ -103,13 +142,25 @@ async function sendMail({ to, subject, html, text }) {
       host,
       port,
       secure: port === 465,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
       auth: {
         user,
         pass: process.env.SMTP_PASS,
       },
     });
     const from = process.env.SMTP_FROM || process.env.EMAIL_FROM || `Certify <${user}>`;
-    await transporter.sendMail({ from, to, subject, html, text });
+    try {
+      await transporter.sendMail({ from, to, subject, html, text });
+    } catch (err) {
+      if (err?.code === 'ETIMEDOUT' || /timeout/i.test(err?.message || '')) {
+        throw new Error(
+          'SMTP connection timed out (Render Free tier blocks SMTP ports 465/587). Use free BREVO_API_KEY (HTTPS) instead.'
+        );
+      }
+      throw err;
+    }
     return;
   }
 
