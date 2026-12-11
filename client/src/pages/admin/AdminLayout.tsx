@@ -1,7 +1,6 @@
 import React from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
-  Award,
   ExternalLink,
   FilePlus2,
   Layers,
@@ -10,6 +9,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { CertifyLogo } from '../../components/CertifyLogo';
 
 interface AdminLayoutProps {
   username: string;
@@ -29,15 +29,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ username, onLogout }) 
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-30">
+    <div className="min-h-screen bg-[#F8FAFD] flex flex-col">
+      <header className="border-b border-[#E1E5EA] bg-white/95 backdrop-blur-md sticky top-0 z-30">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-6">
-            <Link to="/admin" className="flex items-center gap-2 font-bold text-slate-900">
-              <span className="rounded-lg bg-indigo-600 p-1.5 text-white">
-                <Award className="h-4 w-4" />
-              </span>
-              <span className="hidden sm:inline">Certify</span>
+            <Link to="/admin" className="flex items-center">
+              <CertifyLogo />
             </Link>
 
             <nav className="flex items-center gap-1">
@@ -49,10 +46,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ username, onLogout }) 
                     to={item.to}
                     end={item.end}
                     className={({ isActive }) =>
-                      `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                      `inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
                         isActive
-                          ? 'bg-indigo-50 text-indigo-700'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'bg-[#E8F0FE] text-[#1967D2]'
+                          : 'text-[#5F6368] hover:bg-[#F1F3F4] hover:text-[#1F1F1F]'
                       }`
                     }
                   >
@@ -67,18 +64,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ username, onLogout }) 
           <div className="flex items-center gap-2">
             <Link
               to="/"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
             >
-              Verify Page <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+              Verify Page <ExternalLink className="h-3.5 w-3.5 text-[#5F6368]" />
             </Link>
 
             <NavLink
               to="/admin/settings"
               className={({ isActive }) =>
-                `rounded-lg p-2 transition ${
+                `rounded-full p-2 transition ${
                   isActive
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    ? 'bg-[#E8F0FE] text-[#1967D2]'
+                    : 'text-[#5F6368] hover:bg-[#F1F3F4] hover:text-[#1F1F1F]'
                 }`
               }
               title={`Settings (${username})`}
@@ -88,7 +85,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ username, onLogout }) 
 
             <button
               onClick={handleSignOut}
-              className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 transition"
+              className="rounded-full p-2 text-[#5F6368] hover:bg-[#FCE8E6] hover:text-[#C5221F] transition"
               title="Sign Out"
             >
               <LogOut className="h-4 w-4" />

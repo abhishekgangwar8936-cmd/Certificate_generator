@@ -233,19 +233,19 @@ export const IssuePage: React.FC = () => {
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+        <div className="inline-flex rounded-full border border-[#DADCE0] bg-white p-1">
           <button
             onClick={() => setMode('single')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-              mode === 'single' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              mode === 'single' ? 'bg-[#E8F0FE] text-[#1967D2]' : 'text-[#5F6368] hover:bg-[#F1F3F4]'
             }`}
           >
             Single
           </button>
           <button
             onClick={() => setMode('bulk')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-              mode === 'bulk' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              mode === 'bulk' ? 'bg-[#E8F0FE] text-[#1967D2]' : 'text-[#5F6368] hover:bg-[#F1F3F4]'
             }`}
           >
             Bulk CSV
@@ -357,7 +357,7 @@ export const IssuePage: React.FC = () => {
               <button
                 type="submit"
                 disabled={issuing}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="gemini-btn inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" />
                 {issuing ? 'Signing & Issuing...' : 'Issue & Sign Certificate'}

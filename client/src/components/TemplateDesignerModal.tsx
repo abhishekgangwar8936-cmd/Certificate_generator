@@ -349,7 +349,7 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
             type="button"
             disabled={saving || processingAsset}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="gemini-btn inline-flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
           >
             <Save className="h-4 w-4" />
             {saving ? 'Saving...' : 'Save'}

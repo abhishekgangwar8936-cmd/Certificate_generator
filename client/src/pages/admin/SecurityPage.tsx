@@ -96,7 +96,7 @@ export const SecurityPage: React.FC = () => {
           />
           <button
             type="submit"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="gemini-btn rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
           >
             Save
           </button>

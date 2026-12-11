@@ -4,7 +4,6 @@ import jsQR from 'jsqr';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
-  Award,
   CheckCircle2,
   ChevronDown,
   FileText,
@@ -16,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { VerificationResult } from '../types';
 import { api } from '../lib/api';
+import { CertifyLogo } from '../components/CertifyLogo';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -170,57 +170,64 @@ export const VerifyPage: React.FC = () => {
   const isRevoked = result?.overallStatus === 'revoked';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5">
-          <Link to="/" className="flex items-center gap-2 font-bold text-slate-900">
-            <span className="rounded-lg bg-indigo-600 p-1.5 text-white">
-              <Award className="h-4 w-4" />
-            </span>
-            Certify
+    <div className="min-h-screen bg-[#F8FAFD] flex flex-col relative overflow-x-hidden">
+      {/* Subtle Gemini ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-[#E8F0FE]/70 via-[#F3E8FF]/25 to-transparent"
+      />
+
+      <header className="relative z-10 border-b border-[#E1E5EA] bg-white/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
+          <Link to="/" className="flex items-center">
+            <CertifyLogo />
           </Link>
 
           <Link
             to="/admin"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-4 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
           >
-            <Lock className="h-3.5 w-3.5 text-indigo-600" />
+            <Lock className="h-3.5 w-3.5 text-[#1A73E8]" />
             Admin Portal
           </Link>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 space-y-6">
-        <div className="text-center space-y-1.5">
-          <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">Verify a Certificate</h1>
-          <p className="text-sm text-slate-500">
+      <main className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 py-14 space-y-7">
+        <div className="text-center space-y-2">
+          <h1 className="text-3xl font-bold tracking-tight text-[#1F1F1F] sm:text-4xl">
+            Verify a <span className="gemini-gradient-text">Certificate</span>
+          </h1>
+          <p className="text-sm text-[#5F6368]">
             Enter a Certificate ID or upload a certificate file to check authenticity.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="rounded-3xl border border-[#E1E5EA] bg-white p-5 sm:p-6 shadow-[0_2px_10px_rgba(26,115,232,0.06)] space-y-4">
           <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="text"
-              value={lookupInput}
-              onChange={(e) => setLookupInput(e.target.value)}
-              placeholder="Certificate ID (e.g. CERT-2026-...) or QR link"
-              className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-            />
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6368]" />
+              <input
+                type="text"
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value)}
+                placeholder="Certificate ID (e.g. CERT-2026-...) or QR link"
+                className="w-full rounded-full border border-[#DADCE0] bg-[#F8FAFD] pl-11 pr-4 py-3 text-sm text-[#1F1F1F] placeholder-[#80868B] focus:border-[#1A73E8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/15 transition"
+              />
+            </div>
             <button
               type="submit"
               disabled={loading || !lookupInput.trim()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="gemini-btn inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
             >
-              <Search className="h-4 w-4" />
               {loading ? 'Checking...' : 'Verify'}
             </button>
           </form>
 
-          <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-            <span className="text-xs text-slate-500">Or scan QR directly from a PDF / image:</span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
-              <Upload className="h-3.5 w-3.5 text-indigo-600" />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F3F4] pt-3.5">
+            <span className="text-xs text-[#5F6368]">Or scan QR directly from a PDF / image:</span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#DADCE0] bg-[#F8FAFD] px-3.5 py-1.5 text-xs font-medium text-[#1F1F1F] hover:bg-[#E8F0FE] hover:border-[#AECBFA] hover:text-[#1967D2] transition">
+              <Upload className="h-3.5 w-3.5 text-[#1A73E8]" />
               Upload PDF / Image
               <input
                 type="file"
@@ -235,40 +242,40 @@ export const VerifyPage: React.FC = () => {
           </div>
 
           {error && (
-            <div className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+            <div className="rounded-2xl bg-[#FCE8E6] px-4 py-3 text-sm text-[#C5221F]">
               {error}
             </div>
           )}
         </div>
 
         {result && (
-          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+          <div className="rounded-3xl border border-[#E1E5EA] bg-white overflow-hidden shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
             {/* Status Banner */}
             <div
               className={`p-5 flex flex-wrap items-center justify-between gap-4 border-b ${
                 isVerified
-                  ? 'bg-emerald-50 border-emerald-200'
+                  ? 'bg-[#E6F4EA] border-[#CEEAD6]'
                   : isRevoked
-                    ? 'bg-amber-50 border-amber-200'
-                    : 'bg-red-50 border-red-200'
+                    ? 'bg-[#FEF7E0] border-[#FEEFC3]'
+                    : 'bg-[#FCE8E6] border-[#FAD2CF]'
               }`}
             >
               <div className="flex items-center gap-3">
                 {isVerified ? (
-                  <CheckCircle2 className="h-7 w-7 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-7 w-7 text-[#1E8E3E] shrink-0" />
                 ) : isRevoked ? (
-                  <ShieldAlert className="h-7 w-7 text-amber-600 shrink-0" />
+                  <ShieldAlert className="h-7 w-7 text-[#B06000] shrink-0" />
                 ) : (
-                  <ShieldX className="h-7 w-7 text-red-600 shrink-0" />
+                  <ShieldX className="h-7 w-7 text-[#D93025] shrink-0" />
                 )}
                 <div>
                   <div
-                    className={`font-bold text-base ${
+                    className={`font-semibold text-base ${
                       isVerified
-                        ? 'text-emerald-950'
+                        ? 'text-[#137333]'
                         : isRevoked
-                          ? 'text-amber-950'
-                          : 'text-red-950'
+                          ? 'text-[#B06000]'
+                          : 'text-[#C5221F]'
                     }`}
                   >
                     {isVerified
@@ -277,7 +284,7 @@ export const VerifyPage: React.FC = () => {
                         ? 'Certificate Revoked'
                         : 'Certificate Not Valid'}
                   </div>
-                  <div className="text-xs text-slate-600">
+                  <div className="text-xs text-[#444746]">
                     {isVerified
                       ? 'Verified by digital signature and registry record.'
                       : isRevoked
@@ -290,7 +297,7 @@ export const VerifyPage: React.FC = () => {
               {result.canDownloadPdf && result.certificate && (
                 <a
                   href={`/api/public/certificates/${result.certificate.id}/pdf`}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#137333] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D652D] transition"
                 >
                   <FileText className="h-3.5 w-3.5" />
                   Download PDF
@@ -300,34 +307,34 @@ export const VerifyPage: React.FC = () => {
 
             {/* Details */}
             {result.certificate && (
-              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
-                  <div className="text-xs text-slate-500">Recipient</div>
-                  <div className="font-semibold text-slate-900">{result.certificate.recipientName}</div>
+                  <div className="text-xs text-[#5F6368]">Recipient</div>
+                  <div className="font-semibold text-[#1F1F1F]">{result.certificate.recipientName}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Certificate ID</div>
-                  <div className="font-mono text-xs font-semibold text-slate-800 mt-0.5">
+                  <div className="text-xs text-[#5F6368]">Certificate ID</div>
+                  <div className="font-mono text-xs font-semibold text-[#1F1F1F] mt-0.5">
                     {result.certificate.id}
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Issue Date</div>
-                  <div className="text-slate-800">{result.certificate.issueDate}</div>
+                  <div className="text-xs text-[#5F6368]">Issue Date</div>
+                  <div className="text-[#1F1F1F]">{result.certificate.issueDate}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Template</div>
-                  <div className="text-slate-800">{result.certificate.templateName}</div>
+                  <div className="text-xs text-[#5F6368]">Template</div>
+                  <div className="text-[#1F1F1F]">{result.certificate.templateName}</div>
                 </div>
                 {result.certificate.issuerName && (
                   <div>
-                    <div className="text-xs text-slate-500">Issued By</div>
-                    <div className="text-slate-800">{result.certificate.issuerName}</div>
+                    <div className="text-xs text-[#5F6368]">Issued By</div>
+                    <div className="text-[#1F1F1F]">{result.certificate.issuerName}</div>
                   </div>
                 )}
                 {Object.entries(result.certificate.fields || {}).map(([k, v]) => (
                   <div key={k}>
-                    <div className="text-xs text-slate-500 capitalize">{k.replace(/_/g, ' ')}</div>
+                    <div className="text-xs text-[#5F6368] capitalize">{k.replace(/_/g, ' ')}</div>
                     {typeof v === 'string' && v.startsWith('/uploads/') ? (
                       <img
                         src={v}
@@ -335,7 +342,7 @@ export const VerifyPage: React.FC = () => {
                         className="mt-1 h-10 max-w-[160px] object-contain"
                       />
                     ) : (
-                      <div className="text-slate-800">{v || '—'}</div>
+                      <div className="text-[#1F1F1F]">{v || '—'}</div>
                     )}
                   </div>
                 ))}
@@ -343,11 +350,11 @@ export const VerifyPage: React.FC = () => {
             )}
 
             {/* Collapsible Technical Proof */}
-            <div className="border-t border-slate-100 px-5 py-3 bg-slate-50/60">
+            <div className="border-t border-[#F1F3F4] px-6 py-3.5 bg-[#F8FAFD]">
               <button
                 type="button"
                 onClick={() => setShowTech((s) => !s)}
-                className="flex w-full items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800"
+                className="flex w-full items-center justify-between text-xs font-medium text-[#5F6368] hover:text-[#1F1F1F]"
               >
                 <span>Verification Details (Signature &amp; Registry)</span>
                 <ChevronDown
@@ -355,7 +362,7 @@ export const VerifyPage: React.FC = () => {
                 />
               </button>
               {showTech && (
-                <div className="mt-2.5 space-y-1 text-xs text-slate-600">
+                <div className="mt-2.5 space-y-1 text-xs text-[#444746]">
                   <div>
                     Signature ({result.cryptographicProof.algorithm}):{' '}
                     <strong>{result.signatureValid ? 'Valid' : 'Invalid'}</strong>
