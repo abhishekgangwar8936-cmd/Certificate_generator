@@ -27,7 +27,18 @@ export async function saveStoredFile(db, { folder = 'uploads', fileName, mimeTyp
 }
 
 export async function readStoredFile(db, folder, fileNameOrPath) {
-  const safeName = path.basename(String(fileNameOrPath || ''));
+  const raw = String(fileNameOrPath || '');
+  if (!raw) return null;
+
+  if (fs.existsSync(raw) && fs.statSync(raw).isFile()) {
+    return {
+      buffer: fs.readFileSync(raw),
+      diskPath: raw,
+      mimeType: null,
+    };
+  }
+
+  const safeName = path.basename(raw);
   if (!safeName) return null;
 
   const diskPath = path.join(resolveDir(folder), safeName);
@@ -39,6 +50,7 @@ export async function readStoredFile(db, folder, fileNameOrPath) {
     };
   }
 
+  if (!db) return null;
   const key = `${folder}/${safeName}`;
   const row = await db.get('SELECT mime_type, data FROM stored_files WHERE key = ?', [key]);
   if (!row || !row.data) return null;

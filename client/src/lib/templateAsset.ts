@@ -255,6 +255,10 @@ export async function downloadCertificateAsPng(
       issueDate: certificate.issueDate,
       fields: certificate.fields,
     });
+    if (field.maskColor) {
+      ctx.fillStyle = field.maskColor;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+    }
     if (!raw) continue;
     const text = field.uppercase ? raw.toUpperCase() : raw;
 

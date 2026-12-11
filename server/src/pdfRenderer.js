@@ -248,6 +248,15 @@ export async function generateCertificatePdf({ template, certificate, verificati
     }
 
     const rawText = resolveFieldText(field, certificate);
+    if (field.maskColor) {
+      page.drawRectangle({
+        x: boxX,
+        y: boxYBottom,
+        width: boxW,
+        height: boxH,
+        color: hexToRgbColor(field.maskColor),
+      });
+    }
     if (!rawText) continue;
 
     const text = field.uppercase ? rawText.toUpperCase() : rawText;

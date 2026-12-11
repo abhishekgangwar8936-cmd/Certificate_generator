@@ -22,6 +22,7 @@ export interface TemplateField {
   fontWeight: 'normal' | 'bold';
   fontStyle: 'normal' | 'italic';
   color: string;
+  maskColor?: string;
   align: 'left' | 'center' | 'right';
   uppercase?: boolean;
   dateFormat?: 'MMMM D, YYYY' | 'MMM D, YYYY' | 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY';

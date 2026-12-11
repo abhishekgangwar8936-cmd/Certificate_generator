@@ -14,7 +14,9 @@ import {
   Plus,
   QrCode,
   Save,
+  Sparkles,
   Trash2,
+  Type,
   Upload,
   User,
   X,
@@ -26,6 +28,7 @@ import {
   processUploadedTemplateFile,
   resolveCssFontFamily,
 } from '../lib/templateAsset';
+import { extractEditableFieldsFromTemplate } from '../lib/templateTextExtractor';
 
 interface TemplateDesignerModalProps {
   existingTemplate?: Template | null;
@@ -120,6 +123,20 @@ function createField(type: FieldType, existingCount: number): TemplateField {
         fontWeight: 'normal',
         fontStyle: 'italic',
       };
+    case 'static_text':
+      return {
+        ...base,
+        key: `text_${existingCount + 1}`,
+        label: 'Editable Text',
+        staticText: 'Enter text',
+        x: 0.25,
+        y: 0.3,
+        width: 0.5,
+        height: 0.06,
+        fontFamily: 'sans',
+        fontSizeRatio: 0.024,
+        fontWeight: 'normal',
+      };
     case 'custom':
     default:
       return {
@@ -163,6 +180,7 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
   const [snapCenterX, setSnapCenterX] = useState(false);
   const [saving, setSaving] = useState(false);
   const [processingAsset, setProcessingAsset] = useState(false);
+  const [extractingText, setExtractingText] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -284,6 +302,35 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
     setSelectedId(f.id);
   };
 
+  const handleExtractEditableText = async () => {
+    if (!previewBgUrl) return;
+    setError(null);
+    setExtractingText(true);
+    try {
+      const extracted = await extractEditableFieldsFromTemplate({
+        sourceFile: templateFile,
+        sourceUrl: existingTemplate?.fileUrl,
+        mimeType: templateFile?.type || existingTemplate?.mimeType || 'image/png',
+        previewImageUrl: previewBgUrl,
+        width: dimensions.width,
+        height: dimensions.height,
+      });
+      if (extracted.length === 0) {
+        setError('No readable text blocks detected in this template.');
+        return;
+      }
+      setFields((prev) => {
+        const dynamicOnly = prev.filter((f) => f.type !== 'static_text');
+        return [...extracted, ...dynamicOnly];
+      });
+      setSelectedId(extracted[0].id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to extract editable text');
+    } finally {
+      setExtractingText(false);
+    }
+  };
+
   const updateSelected = (patch: Partial<TemplateField>) => {
     if (!selectedId) return;
     setFields((prev) => prev.map((f) => (f.id === selectedId ? { ...f, ...patch } : f)));
@@ -394,6 +441,18 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                 }}
               />
             </label>
+
+            {previewBgUrl && (
+              <button
+                type="button"
+                disabled={extractingText || processingAsset}
+                onClick={handleExtractEditableText}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E8F0FE] px-3 py-2 text-xs font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition disabled:opacity-50"
+              >
+                <Sparkles className={`h-3.5 w-3.5 ${extractingText ? 'animate-pulse' : ''}`} />
+                {extractingText ? 'Converting Text...' : 'Make Text Editable'}
+              </button>
+            )}
           </div>
 
           <div className="border-t border-slate-200 pt-4 space-y-1.5">
@@ -432,6 +491,13 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
               className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <PenTool className="h-3.5 w-3.5 text-indigo-600" /> Signature
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAddField('static_text')}
+              className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Type className="h-3.5 w-3.5 text-slate-600" /> Editable Text
             </button>
             <button
               type="button"
@@ -519,6 +585,7 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                       top: `${field.y * 100}%`,
                       width: `${field.width * 100}%`,
                       height: `${field.height * 100}%`,
+                      backgroundColor: field.maskColor || undefined,
                       fontFamily: resolveCssFontFamily(field),
                       fontSize: `${fontSizePx}px`,
                       fontWeight: field.fontWeight,
@@ -558,7 +625,9 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                         className="w-full overflow-hidden whitespace-pre-wrap break-words pointer-events-none"
                         style={{ textAlign: field.align }}
                       >
-                        {field.label}
+                        {field.type === 'static_text'
+                          ? field.staticText || field.label
+                          : field.label}
                       </span>
                     )}
 
@@ -617,6 +686,55 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
                 />
               </div>
+
+              {selectedField.type !== 'qr_code' && selectedField.type !== 'signature' && (
+                <div>
+                  <label className="block text-xs text-slate-600">Field Type</label>
+                  <select
+                    value={selectedField.type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as FieldType;
+                      const keyMap: Partial<Record<FieldType, string>> = {
+                        recipient_name: 'recipient_name',
+                        issue_date: 'issue_date',
+                        certificate_id: 'certificate_id',
+                      };
+                      updateSelected({
+                        type: nextType,
+                        key: keyMap[nextType] || selectedField.key,
+                        staticText:
+                          nextType === 'static_text'
+                            ? selectedField.staticText || selectedField.label
+                            : selectedField.staticText,
+                      });
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  >
+                    <option value="static_text">Editable Fixed Text</option>
+                    <option value="recipient_name">Recipient Name (Dynamic)</option>
+                    <option value="issue_date">Issue Date (Dynamic)</option>
+                    <option value="certificate_id">Certificate ID (Auto)</option>
+                    <option value="custom">Custom Field (Dynamic)</option>
+                  </select>
+                </div>
+              )}
+
+              {selectedField.type === 'static_text' && (
+                <div>
+                  <label className="block text-xs text-slate-600">Text Content</label>
+                  <textarea
+                    rows={2}
+                    value={selectedField.staticText || ''}
+                    onChange={(e) =>
+                      updateSelected({
+                        staticText: e.target.value,
+                        label: e.target.value.slice(0, 32) || 'Editable Text',
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  />
+                </div>
+              )}
 
               {selectedField.type === 'custom' && (
                 <div>
@@ -798,6 +916,38 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                       onChange={(e) => updateSelected({ color: e.target.value })}
                       className="h-8 w-12 cursor-pointer rounded border border-slate-300"
                     />
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-600">Cover Original Text</span>
+                    <div className="flex items-center gap-1.5">
+                      {selectedField.maskColor ? (
+                        <>
+                          <input
+                            type="color"
+                            value={selectedField.maskColor}
+                            onChange={(e) => updateSelected({ maskColor: e.target.value })}
+                            className="h-7 w-10 cursor-pointer rounded border border-slate-300"
+                            title="Background mask color"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateSelected({ maskColor: undefined })}
+                            className="text-[11px] text-red-600 hover:underline"
+                          >
+                            Off
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => updateSelected({ maskColor: '#ffffff' })}
+                          className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-50"
+                        >
+                          Enable Mask
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </>
               )}

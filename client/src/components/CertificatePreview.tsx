@@ -167,6 +167,7 @@ export const CertificatePreview: React.FC<CertificatePreviewProps> = ({
             key={field.id}
             style={{
               ...boxStyle,
+              backgroundColor: field.maskColor || undefined,
               fontFamily: resolveCssFontFamily(field),
               fontSize: `${fontSizePx}px`,
               fontWeight: field.fontWeight,
