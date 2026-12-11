@@ -56,5 +56,5 @@ app.use((err, _req, res, _next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`CertVerify API listening on http://localhost:${PORT}`);
+  console.log(`Certify API listening on http://localhost:${PORT}`);
 });

@@ -294,7 +294,7 @@ export async function generateCertificatePdf({ template, certificate, verificati
 
   pdfDoc.setTitle(`Certificate ${certificate.id} - ${certificate.recipient_name}`);
   pdfDoc.setSubject(`Verifiable Certificate issued to ${certificate.recipient_name}`);
-  pdfDoc.setCreator('CertVerify Studio');
+  pdfDoc.setCreator('Certify');
 
   const bytes = await pdfDoc.save();
   return Buffer.from(bytes);

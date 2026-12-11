@@ -37,7 +37,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ username, onLogout }) 
               <span className="rounded-lg bg-indigo-600 p-1.5 text-white">
                 <Award className="h-4 w-4" />
               </span>
-              <span className="hidden sm:inline">CertVerify</span>
+              <span className="hidden sm:inline">Certify</span>
             </Link>
 
             <nav className="flex items-center gap-1">

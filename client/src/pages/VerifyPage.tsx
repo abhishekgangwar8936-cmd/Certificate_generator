@@ -177,7 +177,7 @@ export const VerifyPage: React.FC = () => {
             <span className="rounded-lg bg-indigo-600 p-1.5 text-white">
               <Award className="h-4 w-4" />
             </span>
-            CertVerify
+            Certify
           </Link>
 
           <Link
