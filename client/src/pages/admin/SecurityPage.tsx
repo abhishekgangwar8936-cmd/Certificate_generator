@@ -174,7 +174,8 @@ export const SecurityPage: React.FC = () => {
         </div>
       )}
 
-      {/* QR Verification URL */}
+      {/* QR Verification URL (Owner only) */}
+      {isOwner && (
       <div className="rounded-2xl border border-[#E1E5EA] bg-white p-5 space-y-3">
         <div className="flex items-center gap-2">
           <Globe className="h-4 w-4 text-[#1A73E8]" />
@@ -223,6 +224,7 @@ export const SecurityPage: React.FC = () => {
           )}
         </form>
       </div>
+      )}
 
       {/* Password */}
       <div className="rounded-2xl border border-[#E1E5EA] bg-white p-5 space-y-3">
@@ -286,6 +288,7 @@ export const SecurityPage: React.FC = () => {
                 {copiedKid === activeKey.kid ? <Check className="h-3.5 w-3.5 text-[#1E8E3E]" /> : <Copy className="h-3.5 w-3.5" />}
                 Copy Public Key
               </button>
+              {isOwner && (
               <button
                 onClick={async () => {
                   if (!window.confirm('Generate a new signing key? Old certificates remain valid.')) return;
@@ -303,6 +306,7 @@ export const SecurityPage: React.FC = () => {
                 <RefreshCw className={`h-3.5 w-3.5 ${rotating ? 'animate-spin' : ''}`} />
                 Rotate Key
               </button>
+              )}
             </div>
           </div>
           <div className="text-xs text-[#5F6368] font-mono">

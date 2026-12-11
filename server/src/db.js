@@ -163,6 +163,7 @@ async function runSchema(db, isPostgres) {
 
     CREATE TABLE IF NOT EXISTS custom_fonts (
       id TEXT PRIMARY KEY,
+      owner_id INTEGER,
       name TEXT NOT NULL,
       file_name TEXT NOT NULL,
       file_path TEXT NOT NULL,
@@ -171,6 +172,7 @@ async function runSchema(db, isPostgres) {
 
     CREATE TABLE IF NOT EXISTS templates (
       id TEXT PRIMARY KEY,
+      owner_id INTEGER,
       name TEXT NOT NULL,
       description TEXT DEFAULT '',
       file_name TEXT NOT NULL,
@@ -186,6 +188,7 @@ async function runSchema(db, isPostgres) {
 
     CREATE TABLE IF NOT EXISTS certificates (
       id TEXT PRIMARY KEY,
+      owner_id INTEGER,
       template_id TEXT NOT NULL,
       recipient_name TEXT NOT NULL,
       issuer_name TEXT NOT NULL DEFAULT '',
@@ -236,7 +239,7 @@ async function runSchema(db, isPostgres) {
     );
   `);
 
-  // Safe migrations for existing databases created prior to email/approval fields
+  // Safe migrations for existing databases created prior to email/approval/ownership fields
   if (isPostgres) {
     await db.exec(`
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS email TEXT;
@@ -244,6 +247,12 @@ async function runSchema(db, isPostgres) {
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL;
+
+      ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      ALTER TABLE certificates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      ALTER TABLE custom_fonts ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_templates_owner ON templates(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_certificates_owner ON certificates(owner_id);
     `);
   } else {
     const cols = await db.all('PRAGMA table_info(admins)');
@@ -253,6 +262,29 @@ async function runSchema(db, isPostgres) {
     if (!names.has('status')) await db.exec("ALTER TABLE admins ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
     if (!names.has('email_verified')) await db.exec('ALTER TABLE admins ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
     await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL');
+
+    const tplCols = await db.all('PRAGMA table_info(templates)');
+    if (!tplCols.some((c) => c.name === 'owner_id')) {
+      await db.exec('ALTER TABLE templates ADD COLUMN owner_id INTEGER');
+    }
+    const certCols = await db.all('PRAGMA table_info(certificates)');
+    if (!certCols.some((c) => c.name === 'owner_id')) {
+      await db.exec('ALTER TABLE certificates ADD COLUMN owner_id INTEGER');
+    }
+    const fontCols = await db.all('PRAGMA table_info(custom_fonts)');
+    if (!fontCols.some((c) => c.name === 'owner_id')) {
+      await db.exec('ALTER TABLE custom_fonts ADD COLUMN owner_id INTEGER');
+    }
+    await db.exec('CREATE INDEX IF NOT EXISTS idx_templates_owner ON templates(owner_id)');
+    await db.exec('CREATE INDEX IF NOT EXISTS idx_certificates_owner ON certificates(owner_id)');
+  }
+
+  // Assign legacy unowned records to the primary owner account so they remain visible to the owner only
+  const primaryOwner = await db.get("SELECT id FROM admins WHERE role = 'owner' ORDER BY id ASC LIMIT 1");
+  if (primaryOwner) {
+    await db.run('UPDATE templates SET owner_id = ? WHERE owner_id IS NULL', [primaryOwner.id]);
+    await db.run('UPDATE certificates SET owner_id = ? WHERE owner_id IS NULL', [primaryOwner.id]);
+    await db.run('UPDATE custom_fonts SET owner_id = ? WHERE owner_id IS NULL', [primaryOwner.id]);
   }
 }
 

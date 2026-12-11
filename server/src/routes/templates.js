@@ -70,10 +70,11 @@ function serializeTemplate(row) {
   };
 }
 
-router.get('/fonts', requireAdmin, async (_req, res) => {
+router.get('/fonts', requireAdmin, async (req, res) => {
   const db = getDb();
   const rows = await db.all(
-    'SELECT id, name, file_name, file_path, created_at FROM custom_fonts ORDER BY created_at DESC'
+    'SELECT id, name, file_name, file_path, created_at FROM custom_fonts WHERE owner_id = ? ORDER BY created_at DESC',
+    [req.admin.sub]
   );
   res.json(
     rows.map((r) => ({
@@ -105,8 +106,8 @@ router.post('/fonts', requireAdmin, uploadFont.single('font'), async (req, res) 
   });
 
   await db.run(
-    'INSERT INTO custom_fonts (id, name, file_name, file_path, created_at) VALUES (?, ?, ?, ?, ?)',
-    [id, name, req.file.originalname, req.file.path, now]
+    'INSERT INTO custom_fonts (id, owner_id, name, file_name, file_path, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, req.admin.sub, name, req.file.originalname, req.file.path, now]
   );
 
   res.status(201).json({
@@ -140,13 +141,15 @@ router.post('/assets', requireAdmin, upload.single('file'), async (req, res) => 
   });
 });
 
-router.get('/', requireAdmin, async (_req, res) => {
+router.get('/', requireAdmin, async (req, res) => {
   const db = getDb();
-  const rows = await db.all(`
-    SELECT t.*, (SELECT COUNT(*) FROM certificates c WHERE c.template_id = t.id) AS certificate_count
-    FROM templates t
-    ORDER BY t.updated_at DESC
-  `);
+  const rows = await db.all(
+    `SELECT t.*, (SELECT COUNT(*) FROM certificates c WHERE c.template_id = t.id AND c.owner_id = ?) AS certificate_count
+     FROM templates t
+     WHERE t.owner_id = ?
+     ORDER BY t.updated_at DESC`,
+    [req.admin.sub, req.admin.sub]
+  );
 
   res.json(
     rows.map((r) => ({
@@ -158,7 +161,10 @@ router.get('/', requireAdmin, async (_req, res) => {
 
 router.get('/:id', requireAdmin, async (req, res) => {
   const db = getDb();
-  const row = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
+  const row = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
   if (!row) return res.status(404).json({ error: 'Template not found' });
   res.json(serializeTemplate(row));
 });
@@ -215,11 +221,12 @@ router.post(
     const now = new Date().toISOString();
     await db.run(
       `INSERT INTO templates (
-        id, name, description, file_name, mime_type, file_path, render_image_path,
+        id, owner_id, name, description, file_name, mime_type, file_path, render_image_path,
         width, height, fields_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
+        req.admin.sub,
         name,
         description,
         mainFile.originalname,
@@ -248,7 +255,10 @@ router.put(
   ]),
   async (req, res) => {
     const db = getDb();
-    const existing = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
+    const existing = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
+      req.params.id,
+      req.admin.sub,
+    ]);
     if (!existing) return res.status(404).json({ error: 'Template not found' });
 
     const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
@@ -326,7 +336,10 @@ router.put(
 
 router.delete('/:id', requireAdmin, async (req, res) => {
   const db = getDb();
-  const existing = await db.get('SELECT * FROM templates WHERE id = ?', [req.params.id]);
+  const existing = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
   if (!existing) return res.status(404).json({ error: 'Template not found' });
 
   const certCount = await db.get('SELECT COUNT(*) AS cnt FROM certificates WHERE template_id = ?', [
@@ -338,7 +351,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     });
   }
 
-  await db.run('DELETE FROM templates WHERE id = ?', [existing.id]);
+  await db.run('DELETE FROM templates WHERE id = ? AND owner_id = ?', [existing.id, req.admin.sub]);
   await deleteStoredFile(db, 'uploads', existing.file_path);
   await deleteStoredFile(db, 'uploads', existing.render_image_path);
   res.json({ ok: true });
