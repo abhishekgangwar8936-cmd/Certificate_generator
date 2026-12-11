@@ -1,6 +1,8 @@
 import type {
+  AdminAccount,
   AdminStats,
   AuthStatus,
+  AuthUser,
   Certificate,
   CustomFont,
   SigningKeyInfo,
@@ -59,16 +61,36 @@ async function request<T>(
 export const api = {
   auth: {
     status: () => request<AuthStatus>('/api/auth/status'),
-    setup: (username: string, password: string) =>
-      request<{ authenticated: boolean; user: { id: number; username: string } }>('/api/auth/setup', {
+    setup: (username: string, password: string, email?: string) =>
+      request<{ authenticated: boolean; user: AuthUser }>('/api/auth/setup', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, email }),
       }),
-    login: (username: string, password: string) =>
-      request<{ authenticated: boolean; user: { id: number; username: string } }>('/api/auth/login', {
+    login: (identifier: string, password: string) =>
+      request<{ authenticated: boolean; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ identifier, password }),
       }),
+    registerRequest: (email: string, username: string, password: string) =>
+      request<{ ok: boolean; email: string; message: string }>('/api/auth/register-request', {
+        method: 'POST',
+        body: JSON.stringify({ email, username, password }),
+      }),
+    verifyEmail: (payload: { email?: string; otp?: string; token?: string }) =>
+      request<{ ok: boolean; email: string; username: string; status: string; message: string }>(
+        '/api/auth/verify-email',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    listAccounts: () => request<AdminAccount[]>('/api/auth/accounts'),
+    approveAccount: (id: number) =>
+      request<{ ok: boolean }>(`/api/auth/accounts/${id}/approve`, { method: 'POST' }),
+    rejectAccount: (id: number) =>
+      request<{ ok: boolean }>(`/api/auth/accounts/${id}/reject`, { method: 'POST' }),
+    deleteAccount: (id: number) =>
+      request<{ ok: boolean }>(`/api/auth/accounts/${id}`, { method: 'DELETE' }),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
     changePassword: (currentPassword: string, newPassword: string) =>
       request<{ ok: boolean }>('/api/auth/change-password', {

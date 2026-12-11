@@ -124,6 +124,8 @@ const pdfLimiter = createRateLimiter({
 
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/setup', authLimiter);
+app.use('/api/auth/register-request', authLimiter);
+app.use('/api/auth/verify-email', authLimiter);
 app.use('/api/public/verify', verifyLimiter);
 app.use('/api/public/certificates', pdfLimiter);
 

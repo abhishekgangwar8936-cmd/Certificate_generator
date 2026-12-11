@@ -128,8 +128,25 @@ async function runSchema(db, isPostgres) {
     CREATE TABLE IF NOT EXISTS admins (
       id ${idCol},
       username TEXT NOT NULL UNIQUE,
+      email TEXT,
       password_hash TEXT NOT NULL,
       salt TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'owner',
+      status TEXT NOT NULL DEFAULT 'active',
+      email_verified INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS email_verifications (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      username TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      salt TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      token_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
 
@@ -218,6 +235,25 @@ async function runSchema(db, isPostgres) {
       created_at TEXT NOT NULL
     );
   `);
+
+  // Safe migrations for existing databases created prior to email/approval fields
+  if (isPostgres) {
+    await db.exec(`
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS email TEXT;
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'owner';
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 1;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL;
+    `);
+  } else {
+    const cols = await db.all('PRAGMA table_info(admins)');
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has('email')) await db.exec('ALTER TABLE admins ADD COLUMN email TEXT');
+    if (!names.has('role')) await db.exec("ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'");
+    if (!names.has('status')) await db.exec("ALTER TABLE admins ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+    if (!names.has('email_verified')) await db.exec('ALTER TABLE admins ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
+    await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL');
+  }
 }
 
 export async function initDb() {

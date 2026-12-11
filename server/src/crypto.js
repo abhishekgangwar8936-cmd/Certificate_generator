@@ -176,6 +176,8 @@ export function createSessionToken(admin) {
   const payload = {
     sub: admin.id,
     username: admin.username,
+    email: admin.email || null,
+    role: admin.role || 'owner',
     iat: Date.now(),
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   };

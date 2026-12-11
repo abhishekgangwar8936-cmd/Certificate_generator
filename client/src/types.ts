@@ -109,10 +109,28 @@ export interface VerificationResult {
   canDownloadPdf: boolean;
 }
 
+export interface AuthUser {
+  id: number;
+  username: string;
+  email?: string | null;
+  role?: 'owner' | 'admin';
+}
+
 export interface AuthStatus {
   needsSetup: boolean;
   authenticated: boolean;
-  user: { id: number; username: string } | null;
+  user: AuthUser | null;
+  emailConfigured?: boolean;
+}
+
+export interface AdminAccount {
+  id: number;
+  username: string;
+  email: string | null;
+  role: 'owner' | 'admin';
+  status: 'active' | 'pending_approval' | 'rejected';
+  emailVerified: boolean;
+  createdAt: string;
 }
 
 export interface AdminStats {

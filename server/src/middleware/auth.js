@@ -14,3 +14,12 @@ export function requireAdmin(req, res, next) {
   req.admin = session;
   next();
 }
+
+export function requireOwner(req, res, next) {
+  requireAdmin(req, res, () => {
+    if ((req.admin?.role || 'owner') !== 'owner') {
+      return res.status(403).json({ error: 'Only the site owner can perform this action' });
+    }
+    next();
+  });
+}
