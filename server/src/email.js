@@ -33,7 +33,8 @@ export function sha256Hex(value) {
 
 export function isEmailDeliveryConfigured() {
   return Boolean(
-    process.env.BREVO_API_KEY ||
+    process.env.EMAIL_WEBHOOK_URL ||
+      process.env.BREVO_API_KEY ||
       process.env.RESEND_API_KEY ||
       (process.env.SMTP_USER && process.env.SMTP_PASS)
   );
@@ -74,6 +75,38 @@ export async function validateRealEmail(rawEmail) {
 }
 
 async function sendMail({ to, subject, html, text }) {
+  // 0. Gmail via Google Apps Script HTTPS Webhook (Port 443 — works on Render Free tier!)
+  if (process.env.EMAIL_WEBHOOK_URL) {
+    const res = await fetch(process.env.EMAIL_WEBHOOK_URL.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret: process.env.EMAIL_WEBHOOK_SECRET || '',
+        to,
+        subject,
+        text,
+        html,
+      }),
+    });
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new Error(`Gmail webhook error (${res.status}): ${bodyText}`);
+    }
+    try {
+      const parsed = JSON.parse(bodyText);
+      if (parsed && parsed.ok === false) {
+        throw new Error(parsed.error || 'Gmail webhook rejected request');
+      }
+    } catch (e) {
+      if (e instanceof SyntaxError) {
+        // Non-JSON 200 response from Apps Script redirect
+      } else {
+        throw e;
+      }
+    }
+    return;
+  }
+
   // 1. Brevo HTTP API (Port 443 HTTPS — works on Render Free tier, 300 emails/day free to any recipient)
   if (process.env.BREVO_API_KEY) {
     const senderEmail = (

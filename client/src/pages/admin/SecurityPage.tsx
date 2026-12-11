@@ -98,7 +98,7 @@ export const SecurityPage: React.FC = () => {
 
           {!emailConfigured && (
             <p className="text-xs text-[#B06000] bg-[#FEF7E0] rounded-xl px-3.5 py-2.5">
-              To send real OTP &amp; verification links on Render Free tier, set <code className="font-mono">BREVO_API_KEY</code> and <code className="font-mono">EMAIL_FROM</code> (free HTTPS API) in Render Environment Variables.
+              To send real OTP &amp; verification links on Render Free tier, set <code className="font-mono">EMAIL_WEBHOOK_URL</code> (Gmail Apps Script) or <code className="font-mono">BREVO_API_KEY</code> in Render Environment Variables.
             </p>
           )}
 
