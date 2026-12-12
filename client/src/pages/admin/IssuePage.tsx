@@ -113,7 +113,8 @@ export const IssuePage: React.FC = () => {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const bytes = new Uint8Array(24);
     crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    const raw = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    return raw.match(/.{1,4}/g)?.join('-') || raw;
   };
 
   const handleSingleIssue = async (e: React.FormEvent) => {
@@ -476,7 +477,7 @@ export const IssuePage: React.FC = () => {
                       type="text"
                       value={manualCertId}
                       onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
-                      placeholder="Enter certificate number (e.g. 24-char code)"
+                      placeholder="e.g. A1B2-C3D4-E5F6-G7H8-J9K2-L3M4"
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
                     />
                     <button
@@ -607,7 +608,7 @@ export const IssuePage: React.FC = () => {
                     issuedCert?.id ||
                     (certIdMode === 'manual' && manualCertId.trim()
                       ? manualCertId.trim()
-                      : 'AUTO-24-CHAR-ALPHANUMERIC'),
+                      : 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'),
                   recipientName: issuedCert?.recipientName || recipientName || 'Recipient Name',
                   issueDate: issuedCert?.issueDate || issueDate,
                   fields: issuedCert?.fields || fieldValues,
@@ -736,7 +737,7 @@ export const IssuePage: React.FC = () => {
                       type="text"
                       value={manualCertId}
                       onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
-                      placeholder="Enter certificate number (e.g. 24-char code)"
+                      placeholder="e.g. A1B2-C3D4-E5F6-G7H8-J9K2-L3M4"
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
                     />
                     <button

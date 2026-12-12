@@ -148,6 +148,10 @@ export async function verifySignedToken(token, db) {
   }
 }
 
+function formatGroupsOf4(raw24) {
+  return raw24.match(/.{1,4}/g).join('-');
+}
+
 export function generateCertificateId() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const digits = '23456789';
@@ -164,11 +168,11 @@ export function generateCertificateId() {
       else hasDigit = true;
       out += ch;
     }
-    if (hasLetter && hasDigit) return out;
+    if (hasLetter && hasDigit) return formatGroupsOf4(out);
   }
 
   // Deterministic fallback guaranteed to have letters + digits and length 24
-  return `A${crypto.randomBytes(11).toString('hex').toUpperCase()}9`;
+  return formatGroupsOf4(`A${crypto.randomBytes(11).toString('hex').toUpperCase()}9`);
 }
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
