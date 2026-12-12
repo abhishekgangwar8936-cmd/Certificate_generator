@@ -151,27 +151,18 @@ export const CertificatePreview: React.FC<CertificatePreviewProps> = ({
         }
 
         if (field.type === 'qr_code') {
-          const captionPx = Math.max(6, Math.min(11, containerWidth * 0.011));
           return (
             <div
               key={field.id}
               style={boxStyle}
-              className="absolute flex flex-col items-center justify-center"
+              className="absolute flex items-center justify-center"
             >
               {qrDataUrl && (
-                <>
-                  <img
-                    src={qrDataUrl}
-                    alt="QR Code"
-                    className="min-h-0 flex-1 max-w-full aspect-square object-contain"
-                  />
-                  <span
-                    style={{ fontSize: `${captionPx}px` }}
-                    className="mt-0.5 shrink-0 font-semibold leading-none tracking-tight text-slate-600 whitespace-nowrap"
-                  >
-                    Scan this to verify
-                  </span>
-                </>
+                <img
+                  src={qrDataUrl}
+                  alt="QR Code"
+                  className="max-h-full max-w-full aspect-square object-contain"
+                />
               )}
             </div>
           );

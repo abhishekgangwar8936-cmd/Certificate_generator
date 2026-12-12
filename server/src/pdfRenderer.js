@@ -275,12 +275,9 @@ export async function generateCertificatePdf({ template, certificate, verificati
     }
 
     if (field.type === 'qr_code') {
-      const labelFontSize = Math.max(6, Math.min(11, pageWidth * 0.0085));
-      const labelSpace = labelFontSize * 1.45;
-      const qrSize = Math.max(16, Math.min(boxW, boxH - labelSpace));
-      const totalH = qrSize + labelSpace;
+      const qrSize = Math.min(boxW, boxH);
       const qrX = boxX + (boxW - qrSize) / 2;
-      const qrY = boxYBottom + (boxH - totalH) / 2 + labelSpace;
+      const qrY = boxYBottom + (boxH - qrSize) / 2;
 
       const qrBuffer = await QRCode.toBuffer(verificationUrl, {
         type: 'png',
@@ -298,17 +295,6 @@ export async function generateCertificatePdf({ template, certificate, verificati
         y: qrY,
         width: qrSize,
         height: qrSize,
-      });
-
-      const captionFont = await getFont({ fontFamily: 'sans', fontWeight: 'bold', fontStyle: 'normal' });
-      const captionText = 'Scan this to verify';
-      const captionW = captionFont.widthOfTextAtSize(captionText, labelFontSize);
-      page.drawText(captionText, {
-        x: boxX + (boxW - captionW) / 2,
-        y: qrY - labelFontSize * 1.1,
-        size: labelFontSize,
-        font: captionFont,
-        color: hexToRgbColor('#475569'),
       });
       continue;
     }
