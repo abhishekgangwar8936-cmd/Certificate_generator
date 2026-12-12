@@ -59,9 +59,9 @@ function resolveFieldText(field, certificate) {
   const fieldValues = JSON.parse(certificate.fields_json || '{}');
   if (field.type === 'certificate_id') {
     const rawId = String(certificate.id || '');
-    return rawId.toUpperCase().startsWith('CERTIFICATE NO:')
+    return rawId.toUpperCase().startsWith('CERTIFICATE ID:')
       ? rawId
-      : `CERTIFICATE NO: ${rawId}`;
+      : `CERTIFICATE ID: ${rawId}`;
   }
   if (field.type === 'recipient_name') {
     return certificate.recipient_name || '';
