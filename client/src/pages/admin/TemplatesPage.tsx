@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Edit3, FilePlus2, Layers, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Edit3, FilePlus2, Layers, LayoutTemplate, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CustomFont, Template } from '../../types';
 import { api } from '../../lib/api';
 import { TemplateDesignerModal } from '../../components/TemplateDesignerModal';
+import { CanvasTemplateStudio } from '../../components/CanvasTemplateStudio';
 
 export const TemplatesPage: React.FC = () => {
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -11,6 +12,7 @@ export const TemplatesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [designerOpen, setDesignerOpen] = useState(false);
   const [designerAiOpen, setDesignerAiOpen] = useState(false);
+  const [canvasStudioOpen, setCanvasStudioOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<Template | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,6 +56,13 @@ export const TemplatesPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            onClick={() => setCanvasStudioOpen(true)}
+            className="inline-flex items-center gap-2 rounded-full border border-[#DADCE0] bg-white px-4 py-2 text-sm font-semibold text-[#3C4043] hover:bg-[#F1F3F4] transition"
+          >
+            <LayoutTemplate className="h-4 w-4 text-[#1A73E8]" />
+            Blank Canvas
+          </button>
+          <button
             onClick={() => {
               setEditingTemplate(null);
               setDesignerAiOpen(true);
@@ -94,6 +103,12 @@ export const TemplatesPage: React.FC = () => {
             Upload any PNG, JPG, SVG, or PDF template to get started.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <button
+              onClick={() => setCanvasStudioOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full border border-[#DADCE0] bg-white px-5 py-2 text-sm font-semibold text-[#3C4043] hover:bg-[#F1F3F4] transition"
+            >
+              <LayoutTemplate className="h-4 w-4 text-[#1A73E8]" /> Blank Canvas
+            </button>
             <button
               onClick={() => {
                 setEditingTemplate(null);
@@ -178,6 +193,17 @@ export const TemplatesPage: React.FC = () => {
           onClose={() => setDesignerOpen(false)}
           onSaved={() => {
             setDesignerOpen(false);
+            loadData();
+          }}
+        />
+      )}
+
+      {canvasStudioOpen && (
+        <CanvasTemplateStudio
+          customFonts={customFonts}
+          onClose={() => setCanvasStudioOpen(false)}
+          onSaved={() => {
+            setCanvasStudioOpen(false);
             loadData();
           }}
         />
