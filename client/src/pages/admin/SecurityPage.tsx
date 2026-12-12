@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Globe, KeyRound, Lock, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Check, Copy, KeyRound, Lock, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
 import type { AdminAccount, SigningKeyInfo } from '../../types';
 import { api } from '../../lib/api';
 
@@ -16,19 +16,12 @@ export const SecurityPage: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [publicUrlInput, setPublicUrlInput] = useState('');
-  const [effectiveUrl, setEffectiveUrl] = useState('');
-  const [urlMsg, setUrlMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
   const loadData = async () => {
-    const [k, urlCfg, auth] = await Promise.all([
+    const [k, auth] = await Promise.all([
       api.certificates.keys(),
-      api.certificates.getPublicUrlSettings(),
       api.auth.status(),
     ]);
     setKeys(k);
-    setPublicUrlInput(urlCfg.configuredUrl);
-    setEffectiveUrl(urlCfg.effectiveUrl);
     setEmailConfigured(Boolean(auth.emailConfigured));
     const owner = (auth.user?.role || 'owner') === 'owner';
     setIsOwner(owner);
@@ -41,19 +34,6 @@ export const SecurityPage: React.FC = () => {
   useEffect(() => {
     loadData().catch(() => {});
   }, []);
-
-  const handleSavePublicUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUrlMsg(null);
-    try {
-      const res = await api.certificates.setPublicUrlSettings(publicUrlInput);
-      setPublicUrlInput(res.configuredUrl);
-      setEffectiveUrl(res.effectiveUrl);
-      setUrlMsg({ type: 'ok', text: `QR codes now point to ${res.effectiveUrl}` });
-    } catch (err) {
-      setUrlMsg({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save URL' });
-    }
-  };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +55,7 @@ export const SecurityPage: React.FC = () => {
       <div>
         <h1 className="text-xl font-bold text-[#1F1F1F]">Settings</h1>
         <p className="text-sm text-[#5F6368]">
-          Manage account approvals, QR verification link, password, and signing key.
+          Manage account approvals, password, and signing key.
         </p>
       </div>
 
@@ -172,58 +152,6 @@ export const SecurityPage: React.FC = () => {
             ))}
           </div>
         </div>
-      )}
-
-      {/* QR Verification URL (Owner only) */}
-      {isOwner && (
-      <div className="rounded-2xl border border-[#E1E5EA] bg-white p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <Globe className="h-4 w-4 text-[#1A73E8]" />
-          <h2 className="text-sm font-semibold text-[#1F1F1F]">QR Verification URL</h2>
-        </div>
-        <p className="text-xs text-[#5F6368]">
-          Currently using: <strong className="font-mono text-[#1F1F1F]">{effectiveUrl || '...'}</strong>.
-          Leave blank to auto-detect, or set a custom domain URL.
-        </p>
-        {urlMsg && (
-          <div
-            className={`rounded-xl px-3 py-2 text-xs ${
-              urlMsg.type === 'ok' ? 'bg-[#E6F4EA] text-[#137333]' : 'bg-[#FCE8E6] text-[#C5221F]'
-            }`}
-          >
-            {urlMsg.text}
-          </div>
-        )}
-        <form onSubmit={handleSavePublicUrl} className="flex flex-wrap gap-2">
-          <input
-            type="text"
-            value={publicUrlInput}
-            onChange={(e) => setPublicUrlInput(e.target.value)}
-            placeholder={effectiveUrl || 'Auto-detect URL'}
-            className="flex-1 min-w-[220px] rounded-xl border border-[#DADCE0] px-3 py-2 text-sm font-mono"
-          />
-          <button
-            type="submit"
-            className="gemini-btn rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
-          >
-            Save
-          </button>
-          {publicUrlInput && (
-            <button
-              type="button"
-              onClick={async () => {
-                setPublicUrlInput('');
-                const res = await api.certificates.setPublicUrlSettings('');
-                setEffectiveUrl(res.effectiveUrl);
-                setUrlMsg({ type: 'ok', text: `Reset to ${res.effectiveUrl}` });
-              }}
-              className="rounded-full border border-[#DADCE0] px-4 py-2 text-sm text-[#3C4043] hover:bg-[#F1F3F4]"
-            >
-              Reset
-            </button>
-          )}
-        </form>
-      </div>
       )}
 
       {/* Password */}
