@@ -153,26 +153,29 @@ function formatGroupsOf4(raw24) {
 }
 
 export function generateCertificateId() {
-  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
   const digits = '23456789';
-  const alphabet = letters + digits;
+  const alphabet = upper + lower + digits;
 
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
     const bytes = crypto.randomBytes(24);
     let out = '';
-    let hasLetter = false;
+    let hasUpper = false;
+    let hasLower = false;
     let hasDigit = false;
     for (let i = 0; i < 24; i++) {
       const ch = alphabet[bytes[i] % alphabet.length];
-      if (letters.includes(ch)) hasLetter = true;
+      if (upper.includes(ch)) hasUpper = true;
+      else if (lower.includes(ch)) hasLower = true;
       else hasDigit = true;
       out += ch;
     }
-    if (hasLetter && hasDigit) return formatGroupsOf4(out);
+    if (hasUpper && hasLower && hasDigit) return formatGroupsOf4(out);
   }
 
-  // Deterministic fallback guaranteed to have letters + digits and length 24
-  return formatGroupsOf4(`A${crypto.randomBytes(11).toString('hex').toUpperCase()}9`);
+  // Deterministic fallback guaranteed to have uppercase, lowercase, digits, and length 24
+  return formatGroupsOf4(`Ab${crypto.randomBytes(10).toString('hex').toUpperCase()}z9`);
 }
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {

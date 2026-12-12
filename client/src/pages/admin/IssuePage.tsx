@@ -110,7 +110,7 @@ export const IssuePage: React.FC = () => {
   };
 
   const generate24CharPreview = () => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
     const bytes = new Uint8Array(24);
     crypto.getRandomValues(bytes);
     const raw = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
@@ -476,8 +476,8 @@ export const IssuePage: React.FC = () => {
                     <input
                       type="text"
                       value={manualCertId}
-                      onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
-                      placeholder="e.g. A1B2-C3D4-E5F6-G7H8-J9K2-L3M4"
+                      onChange={(e) => setManualCertId(e.target.value)}
+                      placeholder="e.g. aB3k-M9pQ-2xYz-W7nR-4cTv-H8jK"
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
                     />
                     <button
@@ -736,8 +736,8 @@ export const IssuePage: React.FC = () => {
                     <input
                       type="text"
                       value={manualCertId}
-                      onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
-                      placeholder="e.g. A1B2-C3D4-E5F6-G7H8-J9K2-L3M4"
+                      onChange={(e) => setManualCertId(e.target.value)}
+                      placeholder="e.g. aB3k-M9pQ-2xYz-W7nR-4cTv-H8jK"
                       className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
                     />
                     <button
