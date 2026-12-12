@@ -6,6 +6,7 @@ import {
   resolveCssFontFamily,
   resolvePreviewFieldValue,
 } from '../lib/templateAsset';
+import { getCertificateIconPath } from '../lib/certificateIcons';
 
 interface CertificatePreviewProps {
   template: Pick<Template, 'width' | 'height' | 'fileUrl' | 'renderImageUrl' | 'fields'>;
@@ -99,6 +100,55 @@ export const CertificatePreview: React.FC<CertificatePreviewProps> = ({
           width: `${field.width * 100}%`,
           height: `${field.height * 100}%`,
         };
+
+        if (field.type === 'line') {
+          return (
+            <div key={field.id} style={boxStyle} className="absolute flex items-center">
+              <div
+                style={{
+                  backgroundColor: field.color || '#1E293B',
+                  height: `${Math.max(1, field.strokeWidth || 2)}px`,
+                }}
+                className="w-full"
+              />
+            </div>
+          );
+        }
+
+        if (field.type === 'icon') {
+          return (
+            <div
+              key={field.id}
+              style={boxStyle}
+              className="absolute flex items-center justify-center"
+            >
+              <svg viewBox="0 0 24 24" className="max-h-full max-w-full h-full w-full">
+                <path
+                  d={getCertificateIconPath(field.iconName)}
+                  fill={field.color || '#1A73E8'}
+                />
+              </svg>
+            </div>
+          );
+        }
+
+        if (field.type === 'image') {
+          return (
+            <div
+              key={field.id}
+              style={boxStyle}
+              className="absolute flex items-center justify-center"
+            >
+              {field.signatureImageUrl && (
+                <img
+                  src={field.signatureImageUrl}
+                  alt={field.label}
+                  className="max-h-full max-w-full object-contain"
+                />
+              )}
+            </div>
+          );
+        }
 
         if (field.type === 'qr_code') {
           return (

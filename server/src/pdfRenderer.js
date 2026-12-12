@@ -3,6 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import QRCode from 'qrcode';
 import { formatDisplayDate } from './dateFormat.js';
 import { readStoredFile } from './storage.js';
+import { CERTIFICATE_ICON_PATHS } from './certificateIcons.js';
 
 function normalizeQrHexColor(value, fallback) {
   if (!value) return fallback;
@@ -209,6 +210,66 @@ export async function generateCertificatePdf({ template, certificate, verificati
     const boxW = Math.max(10, (field.width || 0.2) * pageWidth);
     const boxH = Math.max(10, (field.height || 0.06) * pageHeight);
     const boxYBottom = pageHeight - boxYTop - boxH;
+
+    if (field.type === 'line') {
+      const thick = Math.max(1, Number(field.strokeWidth || 2));
+      page.drawRectangle({
+        x: boxX,
+        y: boxYBottom + boxH / 2 - thick / 2,
+        width: boxW,
+        height: thick,
+        color: hexToRgbColor(field.color || '#1E293B'),
+      });
+      continue;
+    }
+
+    if (field.type === 'icon') {
+      const iconPath = CERTIFICATE_ICON_PATHS[field.iconName] || CERTIFICATE_ICON_PATHS.award;
+      const size = Math.min(boxW, boxH);
+      const scale = size / 24;
+      const drawX = boxX + (boxW - size) / 2;
+      const drawY = boxYBottom + (boxH + size) / 2;
+      page.drawSvgPath(iconPath, {
+        x: drawX,
+        y: drawY,
+        scale,
+        color: hexToRgbColor(field.color || '#1A73E8'),
+      });
+      continue;
+    }
+
+    if (field.type === 'image') {
+      const imgSource = String(field.signatureImageUrl || '').trim();
+      if (!imgSource) continue;
+      let imgBytes = null;
+      let isJpg = false;
+      if (imgSource.startsWith('/uploads/')) {
+        const stored = await readStoredFile(db, 'uploads', imgSource);
+        if (stored) {
+          imgBytes = stored.buffer;
+          isJpg = /\.jpe?g$/i.test(imgSource);
+        }
+      } else if (imgSource.startsWith('data:image/')) {
+        const match = imgSource.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+        if (match) {
+          imgBytes = Buffer.from(match[2], 'base64');
+          isJpg = /jpe?g/i.test(match[1]);
+        }
+      }
+      if (imgBytes) {
+        const embedded = isJpg ? await pdfDoc.embedJpg(imgBytes) : await pdfDoc.embedPng(imgBytes);
+        const scale = Math.min(boxW / embedded.width, boxH / embedded.height);
+        const drawW = embedded.width * scale;
+        const drawH = embedded.height * scale;
+        page.drawImage(embedded, {
+          x: boxX + (boxW - drawW) / 2,
+          y: boxYBottom + (boxH - drawH) / 2,
+          width: drawW,
+          height: drawH,
+        });
+      }
+      continue;
+    }
 
     if (field.type === 'qr_code') {
       const qrSize = Math.min(boxW, boxH);

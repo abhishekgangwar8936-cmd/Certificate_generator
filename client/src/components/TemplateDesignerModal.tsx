@@ -8,13 +8,16 @@ import {
   Calendar,
   FileUp,
   Hash,
+  ImagePlus,
   Italic,
+  Minus,
   MoveHorizontal,
   PenTool,
   Plus,
   QrCode,
   Save,
   Sparkles,
+  Star,
   Trash2,
   Type,
   Upload,
@@ -29,6 +32,7 @@ import {
   resolveCssFontFamily,
 } from '../lib/templateAsset';
 import { extractEditableFieldsFromTemplate } from '../lib/templateTextExtractor';
+import { CERTIFICATE_ICONS, getCertificateIconPath } from '../lib/certificateIcons';
 
 interface TemplateDesignerModalProps {
   existingTemplate?: Template | null;
@@ -138,6 +142,40 @@ function createField(type: FieldType, existingCount: number): TemplateField {
         fontSizeRatio: 0.02,
         fontWeight: 'normal',
         maskColor: '#ffffff',
+      };
+    case 'line':
+      return {
+        ...base,
+        key: `line_${existingCount + 1}`,
+        label: 'Divider Line',
+        x: 0.25,
+        y: 0.5,
+        width: 0.5,
+        height: 0.025,
+        color: '#1E293B',
+        strokeWidth: 2,
+      };
+    case 'icon':
+      return {
+        ...base,
+        key: `icon_${existingCount + 1}`,
+        label: 'Badge Icon',
+        x: 0.45,
+        y: 0.12,
+        width: 0.08,
+        height: 0.11,
+        color: '#1A73E8',
+        iconName: 'award',
+      };
+    case 'image':
+      return {
+        ...base,
+        key: `image_${existingCount + 1}`,
+        label: 'Logo / Image',
+        x: 0.08,
+        y: 0.08,
+        width: 0.14,
+        height: 0.12,
       };
     case 'custom':
     default:
@@ -575,6 +613,47 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
             >
               <Plus className="h-3.5 w-3.5 text-emerald-600" /> Custom Field
             </button>
+            <div className="pt-2 text-xs font-medium text-slate-500">Elements &amp; Icons</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAddField('line')}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Minus className="h-3.5 w-3.5 text-slate-600" /> Line
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddField('icon')}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Star className="h-3.5 w-3.5 text-amber-500" /> Icon
+              </button>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:border-[#1A73E8]">
+              <ImagePlus className="h-3.5 w-3.5 text-[#1A73E8]" />
+              <span>Add Logo / Image</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  try {
+                    const uploaded = await api.templates.uploadAsset(f);
+                    const imgField = createField('image', fields.length);
+                    imgField.signatureImageUrl = uploaded.url;
+                    imgField.label = f.name.replace(/\.[^.]+$/, '') || 'Logo';
+                    setFields((prev) => [...prev, imgField]);
+                    setSelectedId(imgField.id);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to upload image');
+                  }
+                }}
+              />
+            </label>
           </div>
         </div>
 
@@ -696,7 +775,36 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                         : 'ring-1 ring-dashed ring-slate-300/60 hover:ring-indigo-400'
                     }`}
                   >
-                    {field.type === 'qr_code' ? (
+                    {field.type === 'line' ? (
+                      <div className="flex h-full w-full items-center pointer-events-none">
+                        <div
+                          style={{
+                            backgroundColor: field.color || '#1E293B',
+                            height: `${Math.max(1, field.strokeWidth || 2)}px`,
+                          }}
+                          className="w-full"
+                        />
+                      </div>
+                    ) : field.type === 'icon' ? (
+                      <div className="flex h-full w-full items-center justify-center pointer-events-none">
+                        <svg viewBox="0 0 24 24" className="max-h-full max-w-full h-full w-full">
+                          <path
+                            d={getCertificateIconPath(field.iconName)}
+                            fill={field.color || '#1A73E8'}
+                          />
+                        </svg>
+                      </div>
+                    ) : field.type === 'image' ? (
+                      <div className="flex h-full w-full items-center justify-center pointer-events-none">
+                        {field.signatureImageUrl && (
+                          <img
+                            src={field.signatureImageUrl}
+                            alt={field.label}
+                            className="max-h-full max-w-full object-contain pointer-events-none"
+                          />
+                        )}
+                      </div>
+                    ) : field.type === 'qr_code' ? (
                       <div className="flex h-full w-full items-center justify-center">
                         {demoQrUrl ? (
                           <img
@@ -795,7 +903,11 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                 />
               </div>
 
-              {selectedField.type !== 'qr_code' && selectedField.type !== 'signature' && (
+              {selectedField.type !== 'qr_code' &&
+                selectedField.type !== 'signature' &&
+                selectedField.type !== 'line' &&
+                selectedField.type !== 'icon' &&
+                selectedField.type !== 'image' && (
                 <div>
                   <label className="block text-xs text-slate-600">Field Type</label>
                   <select
@@ -934,7 +1046,74 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                 <MoveHorizontal className="h-3.5 w-3.5 text-indigo-600" /> Center Horizontally
               </button>
 
-              {selectedField.type !== 'qr_code' && (
+              {selectedField.type === 'line' && (
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex justify-between text-xs text-slate-600">
+                      <span>Line Thickness</span>
+                      <span>{selectedField.strokeWidth || 2}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      value={selectedField.strokeWidth || 2}
+                      onChange={(e) => updateSelected({ strokeWidth: Number(e.target.value) })}
+                      className="w-full accent-[#1A73E8]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-600">Line Color</span>
+                    <input
+                      type="color"
+                      value={selectedField.color || '#1E293B'}
+                      onChange={(e) => updateSelected({ color: e.target.value })}
+                      className="h-7 w-12 cursor-pointer rounded border border-slate-300"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {selectedField.type === 'icon' && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1.5">Choose Icon</label>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {CERTIFICATE_ICONS.map((ic) => (
+                        <button
+                          key={ic.key}
+                          type="button"
+                          onClick={() => updateSelected({ iconName: ic.key, label: ic.label })}
+                          title={ic.label}
+                          className={`flex items-center justify-center rounded-lg border p-2 transition ${
+                            (selectedField.iconName || 'award') === ic.key
+                              ? 'border-[#1A73E8] bg-[#E8F0FE]'
+                              : 'border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <svg viewBox="0 0 24 24" className="h-5 w-5">
+                            <path d={ic.path} fill={selectedField.color || '#1A73E8'} />
+                          </svg>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-600">Icon Color</span>
+                    <input
+                      type="color"
+                      value={selectedField.color || '#1A73E8'}
+                      onChange={(e) => updateSelected({ color: e.target.value })}
+                      className="h-7 w-12 cursor-pointer rounded border border-slate-300"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {selectedField.type !== 'qr_code' &&
+                selectedField.type !== 'line' &&
+                selectedField.type !== 'icon' &&
+                selectedField.type !== 'image' && (
                 <>
                   <div>
                     <label className="block text-xs text-slate-600 mb-1">Font</label>

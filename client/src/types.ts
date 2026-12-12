@@ -5,7 +5,10 @@ export type FieldType =
   | 'qr_code'
   | 'signature'
   | 'custom'
-  | 'static_text';
+  | 'static_text'
+  | 'line'
+  | 'icon'
+  | 'image';
 
 export interface TemplateField {
   id: string;
@@ -29,6 +32,8 @@ export interface TemplateField {
   staticText?: string;
   qrBackground?: 'white' | 'transparent';
   signatureImageUrl?: string;
+  iconName?: string;
+  strokeWidth?: number;
 }
 
 export interface Template {

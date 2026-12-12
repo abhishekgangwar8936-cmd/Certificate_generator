@@ -3,6 +3,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import QRCode from 'qrcode';
 import type { Certificate, CustomFont, Template, TemplateField } from '../types';
 import { formatDisplayDate } from './dateFormat';
+import { getCertificateIconPath } from './certificateIcons';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -193,6 +194,49 @@ export async function downloadCertificateAsPng(
     const boxY = field.y * exportHeight;
     const boxW = field.width * exportWidth;
     const boxH = field.height * exportHeight;
+
+    if (field.type === 'line') {
+      const thick = Math.max(1, (field.strokeWidth || 2) * (exportWidth / 1200));
+      ctx.fillStyle = field.color || '#1E293B';
+      ctx.fillRect(boxX, boxY + boxH / 2 - thick / 2, boxW, thick);
+      continue;
+    }
+
+    if (field.type === 'icon') {
+      const size = Math.min(boxW, boxH);
+      const scale = size / 24;
+      const drawX = boxX + (boxW - size) / 2;
+      const drawY = boxY + (boxH - size) / 2;
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = field.color || '#1A73E8';
+      ctx.fill(new Path2D(getCertificateIconPath(field.iconName)));
+      ctx.restore();
+      continue;
+    }
+
+    if (field.type === 'image') {
+      const imgSource = String(field.signatureImageUrl || '').trim();
+      if (imgSource) {
+        try {
+          const imgEl = await loadImage(imgSource);
+          const scale = Math.min(boxW / imgEl.naturalWidth, boxH / imgEl.naturalHeight);
+          const drawW = imgEl.naturalWidth * scale;
+          const drawH = imgEl.naturalHeight * scale;
+          ctx.drawImage(
+            imgEl,
+            boxX + (boxW - drawW) / 2,
+            boxY + (boxH - drawH) / 2,
+            drawW,
+            drawH
+          );
+        } catch {
+          // ignore broken image
+        }
+      }
+      continue;
+    }
 
     if (field.type === 'qr_code') {
       const qrSize = Math.min(boxW, boxH);

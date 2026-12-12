@@ -429,7 +429,7 @@ export const CanvasTemplateStudio: React.FC<CanvasTemplateStudioProps> = ({
   const addDynamicField = (type: FieldType) => {
     const id = uid('fld');
     const count = fields.length;
-    const map: Record<FieldType, Partial<TemplateField>> = {
+    const map: Partial<Record<FieldType, Partial<TemplateField>>> = {
       recipient_name: {
         key: 'recipient_name',
         label: 'Recipient Name',
