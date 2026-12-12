@@ -7,6 +7,7 @@ import { getDb } from '../db.js';
 import { FONTS_DIR, UPLOADS_DIR } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { deleteStoredFile, saveStoredFile } from '../storage.js';
+import { generateAiCertificateTemplate } from '../aiTemplate.js';
 
 const router = express.Router();
 
@@ -342,19 +343,37 @@ router.delete('/:id', requireAdmin, async (req, res) => {
   ]);
   if (!existing) return res.status(404).json({ error: 'Template not found' });
 
-  const certCount = await db.get('SELECT COUNT(*) AS cnt FROM certificates WHERE template_id = ?', [
-    existing.id,
-  ]);
-  if (Number(certCount?.cnt || 0) > 0) {
-    return res.status(409).json({
-      error: `Cannot delete template because ${certCount.cnt} issued certificate(s) reference it.`,
-    });
-  }
+  await db.transaction(async (tx) => {
+    // Preserve template name on previously issued certificates before detaching template
+    await tx.run(
+      'UPDATE certificates SET template_name = ?, template_id = NULL WHERE template_id = ? AND owner_id = ?',
+      [existing.name, existing.id, req.admin.sub]
+    );
+    await tx.run('DELETE FROM templates WHERE id = ? AND owner_id = ?', [
+      existing.id,
+      req.admin.sub,
+    ]);
+  });
 
-  await db.run('DELETE FROM templates WHERE id = ? AND owner_id = ?', [existing.id, req.admin.sub]);
   await deleteStoredFile(db, 'uploads', existing.file_path);
   await deleteStoredFile(db, 'uploads', existing.render_image_path);
   res.json({ ok: true });
+});
+
+router.post('/ai-generate', requireAdmin, async (req, res) => {
+  try {
+    const { prompt, orientation } = req.body || {};
+    if (!prompt || !String(prompt).trim()) {
+      return res.status(400).json({ error: 'Please describe the template you want AI to design' });
+    }
+    const result = await generateAiCertificateTemplate({
+      prompt: String(prompt).trim(),
+      orientation: orientation === 'portrait' ? 'portrait' : 'landscape',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'AI template generation failed' });
+  }
 });
 
 export default router;

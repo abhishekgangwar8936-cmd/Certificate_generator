@@ -100,6 +100,48 @@ function wrapTextLines(text, font, fontSize, maxWidth) {
 }
 
 export async function generateCertificatePdf({ template, certificate, verificationUrl, db }) {
+  if (!template) {
+    // Clean fallback official credential PDF when original template was deleted
+    const pdfDoc = await PDFDocument.create();
+    const page = pdfDoc.addPage([842, 595]);
+    const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+    const sans = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const mono = await pdfDoc.embedFont(StandardFonts.Courier);
+
+    page.drawRectangle({
+      x: 28,
+      y: 28,
+      width: 786,
+      height: 539,
+      borderColor: rgb(0.1, 0.45, 0.91),
+      borderWidth: 2,
+    });
+
+    const program = certificate.template_name || 'Official Certificate';
+    const titleText = 'VERIFIED CERTIFICATE';
+    const titleW = sans.widthOfTextAtSize(titleText, 12);
+    page.drawText(titleText, { x: (842 - titleW) / 2, y: 495, size: 12, font: sans, color: rgb(0.1, 0.45, 0.91) });
+
+    const progW = serifBold.widthOfTextAtSize(program, 22);
+    page.drawText(program, { x: Math.max(60, (842 - progW) / 2), y: 445, size: 22, font: serifBold, color: rgb(0.12, 0.12, 0.12) });
+
+    const recName = certificate.recipient_name || '';
+    const recW = serifBold.widthOfTextAtSize(recName, 34);
+    page.drawText(recName, { x: Math.max(60, (842 - recW) / 2), y: 345, size: 34, font: serifBold, color: rgb(0.08, 0.08, 0.08) });
+
+    const dateStr = `Issued: ${formatDisplayDate(certificate.issue_date, 'MMMM D, YYYY')}`;
+    page.drawText(dateStr, { x: 70, y: 110, size: 12, font: sans, color: rgb(0.3, 0.3, 0.3) });
+    page.drawText(`ID: ${certificate.id}`, { x: 70, y: 85, size: 10, font: mono, color: rgb(0.35, 0.35, 0.35) });
+
+    const qrBuf = await QRCode.toBuffer(verificationUrl, { type: 'png', width: 256, margin: 1 });
+    const qrImg = await pdfDoc.embedPng(qrBuf);
+    page.drawImage(qrImg, { x: 670, y: 70, width: 100, height: 100 });
+
+    pdfDoc.setTitle(`Certificate ${certificate.id} - ${certificate.recipient_name}`);
+    pdfDoc.setCreator('Certify');
+    return Buffer.from(await pdfDoc.save());
+  }
+
   const fields = JSON.parse(template.fields_json || '[]');
   const isPdfTemplate = template.mime_type === 'application/pdf';
 

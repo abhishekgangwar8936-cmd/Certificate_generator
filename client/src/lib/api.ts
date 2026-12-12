@@ -115,6 +115,18 @@ export const api = {
         body: formDataOrJson instanceof FormData ? formDataOrJson : JSON.stringify(formDataOrJson),
       }),
     delete: (id: string) => request<{ ok: boolean }>(`/api/templates/${id}`, { method: 'DELETE' }),
+    aiGenerate: (payload: { prompt: string; orientation?: 'landscape' | 'portrait' }) =>
+      request<{
+        provider: string;
+        name: string;
+        width: number;
+        height: number;
+        svg: string;
+        fields: import('../types').TemplateField[];
+      }>('/api/templates/ai-generate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
     listFonts: () => request<CustomFont[]>('/api/templates/fonts'),
     uploadFont: (formData: FormData) =>
       request<CustomFont>('/api/templates/fonts', { method: 'POST', body: formData }),
@@ -198,7 +210,7 @@ export const api = {
         headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(payload),
       }),
-    downloadBulkZip: async (certificateIds: string[]) => {
+    downloadBulkZip: async (certificateIds: string[], fileName?: string) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 90_000);
       let res: Response;
@@ -223,7 +235,7 @@ export const api = {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `certificates-bundle-${Date.now()}.zip`;
+      a.download = fileName || `certificates-bundle-${Date.now()}.zip`;
       a.click();
       URL.revokeObjectURL(url);
     },
@@ -234,6 +246,8 @@ export const api = {
       }),
     reinstate: (id: string) =>
       request<Certificate>(`/api/certificates/${id}/reinstate`, { method: 'POST' }),
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/certificates/${id}`, { method: 'DELETE' }),
   },
 
   public: {

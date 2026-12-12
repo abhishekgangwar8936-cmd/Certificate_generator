@@ -74,7 +74,8 @@ router.get('/verify', verifyTurnstileIfEnabled, async (req, res) => {
 
   if (lookupId) {
     certRow = await db.get(
-      `SELECT c.*, t.name AS template_name, t.file_path AS template_file_path,
+      `SELECT c.*, COALESCE(t.name, NULLIF(c.template_name, ''), 'Certificate') AS template_name,
+              t.file_path AS template_file_path,
               t.render_image_path AS template_render_image_path,
               t.mime_type AS template_mime_type, t.width AS template_width,
               t.height AS template_height, t.fields_json AS template_fields_json
@@ -178,8 +179,9 @@ router.get('/certificates/:id/pdf', async (req, res) => {
     return res.status(403).json({ error: 'This certificate has been revoked and cannot be downloaded' });
   }
 
-  const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
-  if (!template) return res.status(404).json({ error: 'Template not found' });
+  const template = cert.template_id
+    ? await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id])
+    : null;
 
   const baseUrl = await resolvePublicBaseUrl(req);
   const verificationUrl = buildVerificationUrl(baseUrl, cert);

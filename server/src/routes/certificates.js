@@ -7,7 +7,7 @@ import JSZip from 'jszip';
 import { getDb } from '../db.js';
 import { UPLOADS_DIR } from '../config.js';
 import { requireAdmin, requireOwner } from '../middleware/auth.js';
-import { saveStoredFile } from '../storage.js';
+import { deleteStoredFile, saveStoredFile } from '../storage.js';
 import {
   ensureActiveSigningKey,
   generateCertificateId,
@@ -113,13 +113,14 @@ async function issueSingleRecord({ db, ownerId, keyRow, template, recipientName,
 
   await db.run(
     `INSERT INTO certificates (
-      id, owner_id, template_id, recipient_name, issuer_name, issue_date,
+      id, owner_id, template_id, template_name, recipient_name, issuer_name, issue_date,
       fields_json, payload_json, signature, token, kid, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
     [
       id,
       ownerId,
       template.id,
+      template.name,
       cleanRecipient,
       cleanIssuer,
       cleanDate,
@@ -159,7 +160,7 @@ router.get('/stats', requireAdmin, async (req, res) => {
     )?.c || 0
   );
   const recentCerts = await db.all(
-    `SELECT c.*, t.name AS template_name
+    `SELECT c.*, COALESCE(t.name, NULLIF(c.template_name, ''), 'Deleted Template') AS template_name
      FROM certificates c
      LEFT JOIN templates t ON t.id = c.template_id
      WHERE c.owner_id = ?
@@ -282,12 +283,12 @@ router.get('/', requireAdmin, async (req, res) => {
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const rows = await db.all(
-    `SELECT c.*, t.name AS template_name
+    `SELECT c.*, COALESCE(t.name, NULLIF(c.template_name, ''), 'Deleted Template') AS template_name
      FROM certificates c
      LEFT JOIN templates t ON t.id = c.template_id
      ${whereClause}
      ORDER BY c.created_at DESC
-     LIMIT 250`,
+     LIMIT 500`,
     params
   );
 
@@ -393,8 +394,8 @@ router.post('/bulk', requireAdmin, async (req, res) => {
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'No certificate items provided' });
   }
-  if (items.length > 500) {
-    return res.status(400).json({ error: 'Batch limit is 500 certificates per request' });
+  if (items.length > 2000) {
+    return res.status(400).json({ error: 'Batch limit is 2000 certificates per request' });
   }
 
   const keyRow = await ensureActiveSigningKey(db);
@@ -451,8 +452,9 @@ router.post('/bulk-zip', requireAdmin, async (req, res) => {
       req.admin.sub,
     ]);
     if (!cert) continue;
-    const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
-    if (!template) continue;
+    const template = cert.template_id
+      ? await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id])
+      : null;
 
     const verificationUrl = buildVerificationUrl(baseUrl, cert);
     const pdfBuf = await generateCertificatePdf({ template, certificate: cert, verificationUrl, db });
@@ -494,8 +496,9 @@ router.get('/:id/pdf', requireAdmin, async (req, res) => {
   ]);
   if (!cert) return res.status(404).json({ error: 'Certificate not found' });
 
-  const template = await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id]);
-  if (!template) return res.status(404).json({ error: 'Associated template not found' });
+  const template = cert.template_id
+    ? await db.get('SELECT * FROM templates WHERE id = ?', [cert.template_id])
+    : null;
 
   const baseUrl = await resolvePublicBaseUrl(req);
   const verificationUrl = buildVerificationUrl(baseUrl, cert);
@@ -541,6 +544,39 @@ router.post('/:id/reinstate', requireAdmin, async (req, res) => {
 
   const updated = await db.get('SELECT * FROM certificates WHERE id = ?', [cert.id]);
   res.json(serializeCertificate(updated, await resolvePublicBaseUrl(req)));
+});
+
+router.delete('/:id', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const cert = await db.get('SELECT * FROM certificates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
+  if (!cert) return res.status(404).json({ error: 'Certificate not found' });
+
+  const fields = JSON.parse(cert.fields_json || '{}');
+  await db.transaction(async (tx) => {
+    await tx.run('DELETE FROM verification_logs WHERE certificate_id = ?', [cert.id]);
+    await tx.run('DELETE FROM certificates WHERE id = ? AND owner_id = ?', [
+      cert.id,
+      req.admin.sub,
+    ]);
+  });
+
+  // Clean up per-certificate drawn/uploaded signature files if no other record references them
+  for (const val of Object.values(fields)) {
+    if (typeof val === 'string' && val.startsWith('/uploads/sig-')) {
+      const stillUsed = await db.get(
+        'SELECT 1 AS x FROM certificates WHERE fields_json LIKE ? LIMIT 1',
+        [`%${val}%`]
+      );
+      if (!stillUsed) {
+        await deleteStoredFile(db, 'uploads', val);
+      }
+    }
+  }
+
+  res.json({ ok: true });
 });
 
 export default router;

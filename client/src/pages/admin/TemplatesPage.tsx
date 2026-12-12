@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Edit3, FilePlus2, Layers, Plus, Trash2, Upload } from 'lucide-react';
+import { Edit3, FilePlus2, Layers, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CustomFont, Template } from '../../types';
 import { api } from '../../lib/api';
@@ -10,6 +10,7 @@ export const TemplatesPage: React.FC = () => {
   const [customFonts, setCustomFonts] = useState<CustomFont[]>([]);
   const [loading, setLoading] = useState(true);
   const [designerOpen, setDesignerOpen] = useState(false);
+  const [designerAiOpen, setDesignerAiOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<Template | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,16 +52,30 @@ export const TemplatesPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            setEditingTemplate(null);
-            setDesignerOpen(true);
-          }}
-          className="gemini-btn inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
-        >
-          <Plus className="h-4 w-4" />
-          New Template
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => {
+              setEditingTemplate(null);
+              setDesignerAiOpen(true);
+              setDesignerOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-full border border-[#D2E3FC] bg-[#E8F0FE] px-4 py-2 text-sm font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition"
+          >
+            <Sparkles className="h-4 w-4" />
+            Design with AI
+          </button>
+          <button
+            onClick={() => {
+              setEditingTemplate(null);
+              setDesignerAiOpen(false);
+              setDesignerOpen(true);
+            }}
+            className="gemini-btn inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
+          >
+            <Plus className="h-4 w-4" />
+            New Template
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -78,15 +93,28 @@ export const TemplatesPage: React.FC = () => {
           <p className="mx-auto mt-1 max-w-sm text-sm text-[#5F6368]">
             Upload any PNG, JPG, SVG, or PDF template to get started.
           </p>
-          <button
-            onClick={() => {
-              setEditingTemplate(null);
-              setDesignerOpen(true);
-            }}
-            className="gemini-btn mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
-          >
-            <Upload className="h-4 w-4" /> Upload Template
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <button
+              onClick={() => {
+                setEditingTemplate(null);
+                setDesignerAiOpen(true);
+                setDesignerOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-full border border-[#D2E3FC] bg-[#E8F0FE] px-5 py-2 text-sm font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition"
+            >
+              <Sparkles className="h-4 w-4" /> Design with AI
+            </button>
+            <button
+              onClick={() => {
+                setEditingTemplate(null);
+                setDesignerAiOpen(false);
+                setDesignerOpen(true);
+              }}
+              className="gemini-btn inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white shadow-xs transition"
+            >
+              <Upload className="h-4 w-4" /> Upload Template
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -119,6 +147,7 @@ export const TemplatesPage: React.FC = () => {
                     <button
                       onClick={() => {
                         setEditingTemplate(tpl);
+                        setDesignerAiOpen(false);
                         setDesignerOpen(true);
                       }}
                       className="inline-flex items-center gap-1 rounded-full border border-[#DADCE0] px-3 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
@@ -144,6 +173,7 @@ export const TemplatesPage: React.FC = () => {
         <TemplateDesignerModal
           existingTemplate={editingTemplate}
           customFonts={customFonts}
+          initialAiOpen={designerAiOpen}
           onFontUploaded={(font) => setCustomFonts((prev) => [font, ...prev])}
           onClose={() => setDesignerOpen(false)}
           onSaved={() => {

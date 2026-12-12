@@ -189,7 +189,8 @@ async function runSchema(db, isPostgres) {
     CREATE TABLE IF NOT EXISTS certificates (
       id TEXT PRIMARY KEY,
       owner_id INTEGER,
-      template_id TEXT NOT NULL,
+      template_id TEXT,
+      template_name TEXT DEFAULT '',
       recipient_name TEXT NOT NULL,
       issuer_name TEXT NOT NULL DEFAULT '',
       issue_date TEXT NOT NULL,
@@ -202,7 +203,7 @@ async function runSchema(db, isPostgres) {
       revoked_at TEXT,
       revocation_reason TEXT,
       created_at TEXT NOT NULL,
-      FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE RESTRICT,
+      FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL,
       FOREIGN KEY (kid) REFERENCES signing_keys(kid)
     );
 
@@ -265,9 +266,15 @@ async function runSchema(db, isPostgres) {
 
       ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
       ALTER TABLE certificates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      ALTER TABLE certificates ADD COLUMN IF NOT EXISTS template_name TEXT DEFAULT '';
       ALTER TABLE custom_fonts ADD COLUMN IF NOT EXISTS owner_id INTEGER;
       CREATE INDEX IF NOT EXISTS idx_templates_owner ON templates(owner_id);
       CREATE INDEX IF NOT EXISTS idx_certificates_owner ON certificates(owner_id);
+
+      ALTER TABLE certificates ALTER COLUMN template_id DROP NOT NULL;
+      ALTER TABLE certificates DROP CONSTRAINT IF EXISTS certificates_template_id_fkey;
+      ALTER TABLE certificates ADD CONSTRAINT certificates_template_id_fkey
+        FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL;
     `);
   } else {
     const cols = await db.all('PRAGMA table_info(admins)');
@@ -283,8 +290,54 @@ async function runSchema(db, isPostgres) {
       await db.exec('ALTER TABLE templates ADD COLUMN owner_id INTEGER');
     }
     const certCols = await db.all('PRAGMA table_info(certificates)');
+    const tplIdCol = certCols.find((c) => c.name === 'template_id');
+    const hasTemplateName = certCols.some((c) => c.name === 'template_name');
     if (!certCols.some((c) => c.name === 'owner_id')) {
       await db.exec('ALTER TABLE certificates ADD COLUMN owner_id INTEGER');
+    }
+    if (!hasTemplateName) {
+      await db.exec("ALTER TABLE certificates ADD COLUMN template_name TEXT DEFAULT ''");
+    }
+    // Migrate SQLite certificates table if template_id is still NOT NULL / ON DELETE RESTRICT
+    if (tplIdCol && tplIdCol.notnull === 1) {
+      await db.exec('PRAGMA foreign_keys = OFF;');
+      await db.exec(`
+        BEGIN;
+        CREATE TABLE certificates_migrated (
+          id TEXT PRIMARY KEY,
+          owner_id INTEGER,
+          template_id TEXT,
+          template_name TEXT DEFAULT '',
+          recipient_name TEXT NOT NULL,
+          issuer_name TEXT NOT NULL DEFAULT '',
+          issue_date TEXT NOT NULL,
+          fields_json TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          signature TEXT NOT NULL,
+          token TEXT NOT NULL,
+          kid TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          revoked_at TEXT,
+          revocation_reason TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE SET NULL,
+          FOREIGN KEY (kid) REFERENCES signing_keys(kid)
+        );
+        INSERT INTO certificates_migrated (
+          id, owner_id, template_id, template_name, recipient_name, issuer_name, issue_date,
+          fields_json, payload_json, signature, token, kid, status, revoked_at, revocation_reason, created_at
+        )
+        SELECT id, owner_id, template_id, COALESCE(template_name, ''), recipient_name, issuer_name, issue_date,
+               fields_json, payload_json, signature, token, kid, status, revoked_at, revocation_reason, created_at
+        FROM certificates;
+        DROP TABLE certificates;
+        ALTER TABLE certificates_migrated RENAME TO certificates;
+        CREATE INDEX IF NOT EXISTS idx_certificates_template ON certificates(template_id);
+        CREATE INDEX IF NOT EXISTS idx_certificates_status ON certificates(status);
+        CREATE INDEX IF NOT EXISTS idx_certificates_recipient ON certificates(recipient_name);
+        COMMIT;
+      `);
+      await db.exec('PRAGMA foreign_keys = ON;');
     }
     const fontCols = await db.all('PRAGMA table_info(custom_fonts)');
     if (!fontCols.some((c) => c.name === 'owner_id')) {

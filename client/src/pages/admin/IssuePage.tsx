@@ -40,15 +40,20 @@ export const IssuePage: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [singleIdemKey, setSingleIdemKey] = useState(() => crypto.randomUUID());
 
-  // Bulk CSV state
+  // Bulk state (Paste Names List or CSV)
+  const [bulkInputMode, setBulkInputMode] = useState<'paste' | 'csv'>('paste');
+  const [bulkNamesText, setBulkNamesText] = useState('');
+  const [bulkSharedFields, setBulkSharedFields] = useState<Record<string, string>>({});
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvRows, setCsvRows] = useState<Record<string, string>[]>([]);
   const [columnMap, setColumnMap] = useState<Record<string, string>>({});
   const [bulkDefaultDate, setBulkDefaultDate] = useState(() => getTodayIsoDate());
   const [bulkDefaultIssuer, setBulkDefaultIssuer] = useState('');
   const [bulkResult, setBulkResult] = useState<Certificate[] | null>(null);
+  const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const [bulkIdemKey, setBulkIdemKey] = useState(() => crypto.randomUUID());
   const [downloadingZip, setDownloadingZip] = useState(false);
+  const [zipProgress, setZipProgress] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -85,6 +90,15 @@ export const IssuePage: React.FC = () => {
   const mappableFields = useMemo(
     () => [...customFields, ...signatureFields],
     [customFields, signatureFields]
+  );
+
+  const pastedNames = useMemo(
+    () =>
+      bulkNamesText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    [bulkNamesText]
   );
 
   const handleCopy = async (text: string, tag: string) => {
@@ -157,47 +171,113 @@ export const IssuePage: React.FC = () => {
     }
   };
 
+  const runChunkedBulkIssue = async (
+    items: Array<{
+      recipientName: string;
+      issuerName?: string;
+      issueDate?: string;
+      fields: Record<string, string>;
+    }>
+  ) => {
+    if (!selectedTemplate || items.length === 0) return;
+    setError(null);
+    setBulkResult(null);
+    setIssuing(true);
+    const BATCH_SIZE = 250;
+    const allCreated: Certificate[] = [];
+
+    try {
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const chunk = items.slice(i, i + BATCH_SIZE);
+        setBulkProgress(`Issuing ${Math.min(i + chunk.length, items.length)} of ${items.length}...`);
+        const res = await api.certificates.bulkIssue(
+          {
+            templateId: selectedTemplate.id,
+            items: chunk,
+            defaultIssueDate: bulkDefaultDate,
+            defaultIssuerName: bulkDefaultIssuer,
+          },
+          `${bulkIdemKey}-${i}`
+        );
+        allCreated.push(...res.certificates);
+      }
+      setBulkResult(allCreated);
+      setBulkIdemKey(crypto.randomUUID());
+    } catch (err) {
+      if (allCreated.length > 0) {
+        setBulkResult(allCreated);
+      }
+      setError(err instanceof Error ? err.message : 'Bulk issuance failed');
+    } finally {
+      setIssuing(false);
+      setBulkProgress(null);
+    }
+  };
+
+  const handleBulkPasteIssue = async () => {
+    if (pastedNames.length === 0) {
+      setError('Please enter at least one student name (one per line).');
+      return;
+    }
+    const items = pastedNames.map((recipientName) => ({
+      recipientName,
+      issueDate: bulkDefaultDate,
+      issuerName: bulkDefaultIssuer,
+      fields: { ...bulkSharedFields },
+    }));
+    await runChunkedBulkIssue(items);
+  };
+
   const handleBulkIssue = async () => {
     if (!selectedTemplate || csvRows.length === 0) return;
-    setError(null);
     if (!columnMap.recipient_name) {
       setError('Please map a CSV column to Recipient Name.');
       return;
     }
-
-    setIssuing(true);
-    try {
-      const items = csvRows.map((row) => {
-        const fields: Record<string, string> = {};
-        for (const cf of mappableFields) {
-          const col = columnMap[cf.key];
-          if (col && row[col] !== undefined) {
-            fields[cf.key] = row[col];
-          }
+    const items = csvRows.map((row) => {
+      const fields: Record<string, string> = {};
+      for (const cf of mappableFields) {
+        const col = columnMap[cf.key];
+        if (col && row[col] !== undefined) {
+          fields[cf.key] = row[col];
+        } else if (bulkSharedFields[cf.key]) {
+          fields[cf.key] = bulkSharedFields[cf.key];
         }
-        return {
-          recipientName: row[columnMap.recipient_name] || '',
-          issueDate: columnMap.issue_date ? row[columnMap.issue_date] || bulkDefaultDate : bulkDefaultDate,
-          issuerName: columnMap.issuer_name ? row[columnMap.issuer_name] || bulkDefaultIssuer : bulkDefaultIssuer,
-          fields,
-        };
-      });
+      }
+      return {
+        recipientName: row[columnMap.recipient_name] || '',
+        issueDate: columnMap.issue_date ? row[columnMap.issue_date] || bulkDefaultDate : bulkDefaultDate,
+        issuerName: columnMap.issuer_name ? row[columnMap.issuer_name] || bulkDefaultIssuer : bulkDefaultIssuer,
+        fields,
+      };
+    });
+    await runChunkedBulkIssue(items);
+  };
 
-      const res = await api.certificates.bulkIssue(
-        {
-          templateId: selectedTemplate.id,
-          items,
-          defaultIssueDate: bulkDefaultDate,
-          defaultIssuerName: bulkDefaultIssuer,
-        },
-        bulkIdemKey
-      );
-      setBulkResult(res.certificates);
-      setBulkIdemKey(crypto.randomUUID());
+  const handleBulkDownloadZip = async () => {
+    if (!bulkResult || bulkResult.length === 0) return;
+    setDownloadingZip(true);
+    setError(null);
+    const ZIP_CHUNK_SIZE = 150;
+    try {
+      const totalParts = Math.ceil(bulkResult.length / ZIP_CHUNK_SIZE);
+      for (let i = 0; i < bulkResult.length; i += ZIP_CHUNK_SIZE) {
+        const partNum = Math.floor(i / ZIP_CHUNK_SIZE) + 1;
+        if (totalParts > 1) {
+          setZipProgress(`Packaging ZIP part ${partNum} of ${totalParts}...`);
+        }
+        const chunkIds = bulkResult.slice(i, i + ZIP_CHUNK_SIZE).map((c) => c.id);
+        const fileName =
+          totalParts > 1
+            ? `certificates-part-${partNum}-of-${totalParts}.zip`
+            : `certificates-bundle-${Date.now()}.zip`;
+        await api.certificates.downloadBulkZip(chunkIds, fileName);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Bulk issuance failed');
+      setError(err instanceof Error ? err.message : 'ZIP download failed');
     } finally {
-      setIssuing(false);
+      setDownloadingZip(false);
+      setZipProgress(null);
     }
   };
 
@@ -456,25 +536,53 @@ export const IssuePage: React.FC = () => {
           <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">Bulk CSV Upload</h2>
+                <h2 className="text-base font-semibold text-slate-900">Bulk Certificate Generation</h2>
                 <p className="text-xs text-slate-500">
-                  Upload a CSV file containing recipients and custom field columns, map them to your template, and issue all certificates in one batch.
+                  Issue hundreds or thousands of certificates from this template at once by pasting names or uploading a CSV.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleDownloadSampleCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                Download CSV Header Template
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setBulkInputMode('paste')}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                      bulkInputMode === 'paste'
+                        ? 'bg-white text-[#1A73E8] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Paste Names List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkInputMode('csv')}
+                    className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                      bulkInputMode === 'csv'
+                        ? 'bg-white text-[#1A73E8] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Upload CSV
+                  </button>
+                </div>
+                {bulkInputMode === 'csv' && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleCsv}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                    CSV Template
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Default Issue Date (when CSV lacks date)
+                  Issue Date {bulkInputMode === 'csv' ? '(default when CSV lacks date)' : '*'}
                 </label>
                 <input
                   type="date"
@@ -485,7 +593,7 @@ export const IssuePage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Default Issuer / Organization
+                  Issuer / Organization
                 </label>
                 <input
                   type="text"
@@ -497,24 +605,96 @@ export const IssuePage: React.FC = () => {
               </div>
             </div>
 
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-8 text-center hover:border-indigo-400">
-              <Upload className="h-7 w-7 text-indigo-600 mb-2" />
-              <span className="text-sm font-medium text-slate-800">
-                Click to upload a .csv file
-              </span>
-              <span className="text-xs text-slate-500 mt-1">Up to 500 rows per batch</span>
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleCsvUpload(f);
-                }}
-              />
-            </label>
+            {bulkInputMode === 'paste' && (
+              <div className="space-y-4">
+                {customFields.length > 0 && (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {customFields.map((cf) => (
+                      <div key={cf.id}>
+                        <label className="block text-xs font-medium text-slate-700">
+                          {cf.label} (applied to all)
+                        </label>
+                        <input
+                          type="text"
+                          value={bulkSharedFields[cf.key] || ''}
+                          onChange={(e) =>
+                            setBulkSharedFields((prev) => ({ ...prev, [cf.key]: e.target.value }))
+                          }
+                          placeholder={`Shared ${cf.label.toLowerCase()} for all students`}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
 
-            {csvHeaders.length > 0 && (
+                {signatureFields.map((sf) => (
+                  <div key={sf.id}>
+                    <SignatureInput
+                      label={`${sf.label} (applied to all)`}
+                      value={bulkSharedFields[sf.key] || ''}
+                      onChange={(val) =>
+                        setBulkSharedFields((prev) => ({ ...prev, [sf.key]: val }))
+                      }
+                    />
+                  </div>
+                ))}
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Student Names (one name per line) *
+                    </label>
+                    <span className="text-xs font-medium text-[#1A73E8]">
+                      {pastedNames.length} {pastedNames.length === 1 ? 'student' : 'students'} ready
+                    </span>
+                  </div>
+                  <textarea
+                    rows={8}
+                    value={bulkNamesText}
+                    onChange={(e) => setBulkNamesText(e.target.value)}
+                    placeholder={'Aarav Sharma\nPriya Patel\nRohan Verma\nSneha Gupta'}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:border-[#1A73E8] focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Paste up to thousands of student names directly from Excel, Google Sheets, or any list. Large batches are automatically processed in chunks.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={issuing || pastedNames.length === 0}
+                  onClick={handleBulkPasteIssue}
+                  className="gemini-btn inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {issuing
+                    ? bulkProgress || 'Issuing Batch...'
+                    : `Issue & Sign ${pastedNames.length} Certificates`}
+                </button>
+              </div>
+            )}
+
+            {bulkInputMode === 'csv' && (
+              <>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-8 text-center hover:border-indigo-400">
+                  <Upload className="h-7 w-7 text-indigo-600 mb-2" />
+                  <span className="text-sm font-medium text-slate-800">
+                    Click to upload a .csv file
+                  </span>
+                  <span className="text-xs text-slate-500 mt-1">Supports large student batches (up to 2,000 rows per upload)</span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleCsvUpload(f);
+                    }}
+                  />
+                </label>
+
+                {csvHeaders.length > 0 && (
               <div className="space-y-4 border-t border-slate-200 pt-5">
                 <h3 className="text-sm font-semibold text-slate-900">
                   Map CSV Columns ({csvRows.length} rows detected)
@@ -628,12 +808,14 @@ export const IssuePage: React.FC = () => {
                   type="button"
                   disabled={issuing}
                   onClick={handleBulkIssue}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="gemini-btn inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
-                  {issuing ? 'Issuing Batch...' : `Issue & Sign ${csvRows.length} Certificates`}
+                  {issuing ? bulkProgress || 'Issuing Batch...' : `Issue & Sign ${csvRows.length} Certificates`}
                 </button>
               </div>
+            )}
+              </>
             )}
           </div>
 
@@ -648,18 +830,15 @@ export const IssuePage: React.FC = () => {
                 <button
                   type="button"
                   disabled={downloadingZip}
-                  onClick={async () => {
-                    setDownloadingZip(true);
-                    try {
-                      await api.certificates.downloadBulkZip(bulkResult.map((c) => c.id));
-                    } finally {
-                      setDownloadingZip(false);
-                    }
-                  }}
+                  onClick={handleBulkDownloadZip}
                   className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   <PackageOpen className="h-4 w-4" />
-                  {downloadingZip ? 'Packaging ZIP...' : 'Download All PDFs + Manifest (.zip)'}
+                  {downloadingZip
+                    ? zipProgress || 'Packaging ZIP...'
+                    : bulkResult.length > 150
+                      ? `Download All PDFs (${Math.ceil(bulkResult.length / 150)} ZIP parts)`
+                      : 'Download All PDFs + Manifest (.zip)'}
                 </button>
               </div>
 

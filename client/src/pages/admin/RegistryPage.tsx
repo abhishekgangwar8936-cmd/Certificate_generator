@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   RotateCcw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { Certificate, CustomFont, Template } from '../../types';
@@ -68,6 +69,19 @@ export const RegistryPage: React.FC = () => {
   const handleReinstate = async (cert: Certificate) => {
     const updated = await api.certificates.reinstate(cert.id);
     setCerts((prev) => prev.map((c) => (c.id === cert.id ? { ...c, ...updated } : c)));
+  };
+
+  const handleDelete = async (cert: Certificate) => {
+    if (
+      !window.confirm(
+        `Permanently delete certificate ${cert.id} for "${cert.recipientName}"? This cannot be undone and its verification link will stop working.`
+      )
+    ) {
+      return;
+    }
+    await api.certificates.delete(cert.id);
+    setCerts((prev) => prev.filter((c) => c.id !== cert.id));
+    if (previewCert?.id === cert.id) setPreviewCert(null);
   };
 
   const copyLink = async (cert: Certificate) => {
@@ -226,7 +240,7 @@ export const RegistryPage: React.FC = () => {
                           {cert.status === 'active' ? (
                             <button
                               onClick={() => handleRevoke(cert)}
-                              className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                              className="rounded-lg p-1.5 text-amber-600 hover:bg-amber-50"
                               title="Revoke Certificate"
                             >
                               <Ban className="h-4 w-4" />
@@ -234,12 +248,19 @@ export const RegistryPage: React.FC = () => {
                           ) : (
                             <button
                               onClick={() => handleReinstate(cert)}
-                              className="rounded-lg p-1.5 text-amber-600 hover:bg-amber-50"
+                              className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50"
                               title="Reinstate Certificate"
                             >
                               <RotateCcw className="h-4 w-4" />
                             </button>
                           )}
+                          <button
+                            onClick={() => handleDelete(cert)}
+                            className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                            title="Delete Certificate"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </div>
                       </td>
                     </tr>

@@ -33,6 +33,7 @@ import { extractEditableFieldsFromTemplate } from '../lib/templateTextExtractor'
 interface TemplateDesignerModalProps {
   existingTemplate?: Template | null;
   customFonts: CustomFont[];
+  initialAiOpen?: boolean;
   onFontUploaded: (font: CustomFont) => void;
   onClose: () => void;
   onSaved: (template: Template) => void;
@@ -157,6 +158,8 @@ function createField(type: FieldType, existingCount: number): TemplateField {
 export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
   existingTemplate,
   customFonts,
+  initialAiOpen = false,
+  onFontUploaded,
   onClose,
   onSaved,
 }) => {
@@ -181,6 +184,10 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [processingAsset, setProcessingAsset] = useState(false);
   const [extractingText, setExtractingText] = useState(false);
+  const [aiOpen, setAiOpen] = useState(Boolean(initialAiOpen));
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiOrientation, setAiOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  const [aiGenerating, setAiGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -331,6 +338,42 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
     }
   };
 
+  const handleGenerateAiTemplate = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!aiPrompt.trim()) {
+      setError('Please describe the template design you want AI to create.');
+      return;
+    }
+    setError(null);
+    setAiGenerating(true);
+    setProcessingAsset(true);
+    try {
+      const res = await api.templates.aiGenerate({
+        prompt: aiPrompt.trim(),
+        orientation: aiOrientation,
+      });
+      const svgFile = new File([res.svg], 'ai-certificate-template.svg', {
+        type: 'image/svg+xml',
+      });
+      const asset = await processUploadedTemplateFile(svgFile);
+      setTemplateFile(svgFile);
+      setRenderImageBlob(asset.renderImageBlob);
+      setPreviewBgUrl(asset.previewDataUrl);
+      setDimensions({ width: asset.width, height: asset.height });
+      if (!name.trim() || name.startsWith('AI:')) {
+        setName(res.name);
+      }
+      setFields(res.fields);
+      setSelectedId(res.fields[0]?.id || null);
+      setAiOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI template generation failed');
+    } finally {
+      setAiGenerating(false);
+      setProcessingAsset(false);
+    }
+  };
+
   const updateSelected = (patch: Partial<TemplateField>) => {
     if (!selectedId) return;
     setFields((prev) => prev.map((f) => (f.id === selectedId ? { ...f, ...patch } : f)));
@@ -428,6 +471,15 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
               />
             </div>
 
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#D2E3FC] bg-[#E8F0FE] px-3 py-2 text-xs font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition"
+            >
+              <Sparkles className="h-4 w-4" />
+              Design with AI
+            </button>
+
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:border-indigo-400">
               <FileUp className="h-4 w-4 text-indigo-600" />
               <span>{previewBgUrl ? 'Change File' : 'Upload PNG / JPG / PDF'}</span>
@@ -512,30 +564,40 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
         {/* Center Canvas */}
         <div className="flex-1 overflow-auto p-6 flex items-center justify-center checker-bg">
           {!previewBgUrl ? (
-            <label
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) handleFileChosen(f);
-              }}
-              className="flex max-w-md w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-sm hover:border-indigo-400"
-            >
-              <Upload className="h-8 w-8 text-indigo-600 mb-3" />
-              <p className="text-sm font-semibold text-slate-900">
-                {processingAsset ? 'Loading template...' : 'Drop your certificate template here'}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">PNG, JPG, SVG, or PDF</p>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
+            <div className="flex max-w-md w-full flex-col gap-3">
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files?.[0];
                   if (f) handleFileChosen(f);
                 }}
-              />
-            </label>
+                className="flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white p-10 text-center shadow-sm hover:border-indigo-400"
+              >
+                <Upload className="h-8 w-8 text-indigo-600 mb-3" />
+                <p className="text-sm font-semibold text-slate-900">
+                  {processingAsset ? 'Loading template...' : 'Drop your certificate template here'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">PNG, JPG, SVG, or PDF</p>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileChosen(f);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setAiOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#D2E3FC] bg-white px-5 py-3.5 text-sm font-semibold text-[#1967D2] shadow-sm hover:bg-[#E8F0FE] transition"
+              >
+                <Sparkles className="h-4 w-4" />
+                Or Design a Custom Template with AI
+              </button>
+            </div>
           ) : (
             <div
               ref={canvasRef}
@@ -955,6 +1017,110 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* AI Template Designer Modal */}
+      {aiOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleGenerateAiTemplate}
+            className="w-full max-w-lg rounded-3xl border border-[#E1E5EA] bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8F0FE] text-[#1A73E8]">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">Design Template with AI</h3>
+                  <p className="text-xs text-slate-500">
+                    Describe your certificate style — AI generates the design &amp; editable fields.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Describe the certificate you want
+              </label>
+              <textarea
+                rows={3}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="e.g. Modern blue & purple certificate of completion for Generative AI Bootcamp by Google Developers Club"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#1A73E8] focus:outline-none"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-slate-500">Quick styles</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Modern Tech Workshop in Blue & Purple',
+                  'Royal Dark & Gold Excellence Award',
+                  'Classic Ivory & Navy University Honor',
+                  'Emerald Sustainability Internship Certificate',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAiPrompt(preset)}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:border-[#1A73E8] hover:bg-[#E8F0FE] hover:text-[#1967D2] transition"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Orientation</label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['landscape', 'portrait'] as const).map((orient) => (
+                  <button
+                    key={orient}
+                    type="button"
+                    onClick={() => setAiOrientation(orient)}
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium capitalize transition ${
+                      aiOrientation === orient
+                        ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1967D2]'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {orient}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setAiOpen(false)}
+                className="rounded-full border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={aiGenerating}
+                className="gemini-btn inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold text-white shadow-xs transition disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {aiGenerating ? 'Designing...' : 'Generate Template'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
