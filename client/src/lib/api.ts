@@ -115,6 +115,16 @@ export const api = {
         body: formDataOrJson instanceof FormData ? formDataOrJson : JSON.stringify(formDataOrJson),
       }),
     delete: (id: string) => request<{ ok: boolean }>(`/api/templates/${id}`, { method: 'DELETE' }),
+    listAdmins: () =>
+      request<Array<{ id: number; username: string; role: string }>>('/api/templates/admins'),
+    shareDirect: (id: string, targetAdminIds: number[]) =>
+      request<{ ok: boolean; count: number; recipients: string[] }>(
+        `/api/templates/${id}/share-direct`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ targetAdminIds }),
+        }
+      ),
     share: (id: string) =>
       request<{ isShared: boolean; shareToken: string }>(`/api/templates/${id}/share`, {
         method: 'POST',

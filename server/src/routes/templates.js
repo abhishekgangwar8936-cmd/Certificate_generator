@@ -66,6 +66,7 @@ function serializeTemplate(row) {
     width: Number(row.width),
     height: Number(row.height),
     fields: JSON.parse(row.fields_json || '[]'),
+    sharedBy: row.shared_by || '',
     isShared: Boolean(row.is_shared),
     shareToken: row.is_shared ? row.share_token || null : null,
     createdAt: row.created_at,
@@ -376,6 +377,110 @@ router.post('/ai-generate', requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message || 'AI template generation failed' });
   }
+});
+
+router.get('/admins', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const rows = await db.all(
+    "SELECT id, username, role FROM admins WHERE status = 'active' AND id != ? ORDER BY username ASC",
+    [req.admin.sub]
+  );
+  res.json(
+    rows.map((r) => ({
+      id: r.id,
+      username: r.username,
+      role: r.role || 'admin',
+    }))
+  );
+});
+
+router.post('/:id/share-direct', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const source = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
+  if (!source) return res.status(404).json({ error: 'Template not found' });
+
+  const rawIds = Array.isArray(req.body?.targetAdminIds) ? req.body.targetAdminIds : [];
+  const targetIds = [...new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0 && n !== req.admin.sub))];
+  if (targetIds.length === 0) {
+    return res.status(400).json({ error: 'Select at least one admin to share with' });
+  }
+
+  const storedMain = await readStoredFile(db, 'uploads', source.file_path);
+  if (!storedMain) {
+    return res.status(404).json({ error: 'Template file is missing' });
+  }
+  const storedRender = source.render_image_path
+    ? await readStoredFile(db, 'uploads', source.render_image_path)
+    : null;
+
+  const sender = await db.get('SELECT username FROM admins WHERE id = ?', [req.admin.sub]);
+  const senderName = sender?.username || req.admin.username || 'Admin';
+
+  const ext = path.extname(source.file_name || source.file_path || '') || '.png';
+  const renderExt = source.render_image_path ? path.extname(source.render_image_path) || '.png' : '.png';
+
+  const recipients = [];
+  for (const targetId of targetIds) {
+    const targetAdmin = await db.get(
+      "SELECT id, username FROM admins WHERE id = ? AND status = 'active'",
+      [targetId]
+    );
+    if (!targetAdmin) continue;
+
+    const newMainName = `${crypto.randomUUID()}${ext}`;
+    const newFilePath = await saveStoredFile(db, {
+      folder: 'uploads',
+      fileName: newMainName,
+      mimeType: source.mime_type,
+      buffer: storedMain.buffer,
+    });
+
+    let newRenderImagePath = null;
+    if (storedRender) {
+      const newRenderName = `${crypto.randomUUID()}${renderExt}`;
+      newRenderImagePath = await saveStoredFile(db, {
+        folder: 'uploads',
+        fileName: newRenderName,
+        mimeType: 'image/png',
+        buffer: storedRender.buffer,
+      });
+    }
+
+    const newId = `tpl-${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    await db.run(
+      `INSERT INTO templates (
+        id, owner_id, name, description, file_name, mime_type, file_path, render_image_path,
+        width, height, fields_json, shared_by, is_shared, share_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+      [
+        newId,
+        targetAdmin.id,
+        source.name,
+        source.description || '',
+        source.file_name,
+        source.mime_type,
+        newFilePath,
+        newRenderImagePath,
+        source.width,
+        source.height,
+        source.fields_json || '[]',
+        senderName,
+        now,
+        now,
+      ]
+    );
+    recipients.push(targetAdmin.username);
+  }
+
+  if (recipients.length === 0) {
+    return res.status(404).json({ error: 'No valid active admin recipients found' });
+  }
+
+  res.status(201).json({ ok: true, count: recipients.length, recipients });
 });
 
 router.post('/:id/share', requireAdmin, async (req, res) => {

@@ -182,6 +182,7 @@ async function runSchema(db, isPostgres) {
       width ${floatCol} NOT NULL,
       height ${floatCol} NOT NULL,
       fields_json TEXT NOT NULL DEFAULT '[]',
+      shared_by TEXT DEFAULT '',
       is_shared INTEGER NOT NULL DEFAULT 0,
       share_token TEXT,
       created_at TEXT NOT NULL,
@@ -267,6 +268,7 @@ async function runSchema(db, isPostgres) {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL;
 
       ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      ALTER TABLE templates ADD COLUMN IF NOT EXISTS shared_by TEXT DEFAULT '';
       ALTER TABLE templates ADD COLUMN IF NOT EXISTS is_shared INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE templates ADD COLUMN IF NOT EXISTS share_token TEXT;
       ALTER TABLE certificates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
@@ -293,6 +295,9 @@ async function runSchema(db, isPostgres) {
     const tplCols = await db.all('PRAGMA table_info(templates)');
     if (!tplCols.some((c) => c.name === 'owner_id')) {
       await db.exec('ALTER TABLE templates ADD COLUMN owner_id INTEGER');
+    }
+    if (!tplCols.some((c) => c.name === 'shared_by')) {
+      await db.exec("ALTER TABLE templates ADD COLUMN shared_by TEXT DEFAULT ''");
     }
     if (!tplCols.some((c) => c.name === 'is_shared')) {
       await db.exec('ALTER TABLE templates ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 0');
