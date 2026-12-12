@@ -283,7 +283,7 @@ export async function generateCertificatePdf({ template, certificate, verificati
         type: 'png',
         width: 512,
         margin: 1,
-        errorCorrectionLevel: 'M',
+        errorCorrectionLevel: 'L',
         color: {
           dark: normalizeQrHexColor(field.color, '#0f172a'),
           light: normalizeQrHexColor(field.qrBackground, '#ffffff'),

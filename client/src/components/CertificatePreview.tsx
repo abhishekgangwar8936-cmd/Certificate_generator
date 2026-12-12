@@ -63,7 +63,7 @@ export const CertificatePreview: React.FC<CertificatePreviewProps> = ({
     QRCode.toDataURL(verificationUrl, {
       width: 256,
       margin: 1,
-      errorCorrectionLevel: 'M',
+      errorCorrectionLevel: 'L',
       color: {
         dark: qrField.color || '#0f172a',
         light: qrField.qrBackground === 'transparent' ? '#00000000' : '#ffffff',

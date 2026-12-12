@@ -248,7 +248,7 @@ export async function downloadCertificateAsPng(
       const qrDataUrl = await QRCode.toDataURL(verificationUrl, {
         width: 512,
         margin: 1,
-        errorCorrectionLevel: 'M',
+        errorCorrectionLevel: 'L',
         color: {
           dark: field.color || '#0f172a',
           light: field.qrBackground === 'transparent' ? '#00000000' : '#ffffff',
