@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Edit3, FilePlus2, Layers, LayoutTemplate, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Download, Edit3, FilePlus2, Layers, LayoutTemplate, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CustomFont, Template } from '../../types';
 import { api } from '../../lib/api';
@@ -41,6 +41,27 @@ export const TemplatesPage: React.FC = () => {
       setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
+  const handleDownloadTemplate = async (tpl: Template) => {
+    setError(null);
+    const targetUrl = tpl.fileUrl || tpl.renderImageUrl;
+    if (!targetUrl) return;
+    try {
+      const res = await fetch(targetUrl, { credentials: 'include' });
+      if (!res.ok) throw new Error('Failed to download template');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const extMatch = (tpl.fileName || targetUrl).match(/\.[a-z0-9]+$/i);
+      const safeBase = tpl.name.replace(/[^a-z0-9_-]+/gi, '_') || 'template';
+      a.download = extMatch ? `${safeBase}${extMatch[0]}` : tpl.fileName || `${safeBase}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Template download failed');
     }
   };
 
@@ -168,6 +189,13 @@ export const TemplatesPage: React.FC = () => {
                       className="inline-flex items-center gap-1 rounded-full border border-[#DADCE0] px-3 py-1.5 text-xs font-medium text-[#3C4043] hover:bg-[#F1F3F4] transition"
                     >
                       <Edit3 className="h-3.5 w-3.5" /> Edit
+                    </button>
+                    <button
+                      onClick={() => handleDownloadTemplate(tpl)}
+                      className="rounded-lg p-1.5 text-[#1A73E8] hover:bg-[#E8F0FE]"
+                      title="Download Template"
+                    >
+                      <Download className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => handleDelete(tpl)}
