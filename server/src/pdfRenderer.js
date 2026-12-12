@@ -58,7 +58,10 @@ function resolveStandardFont(fontFamily, fontWeight, fontStyle) {
 function resolveFieldText(field, certificate) {
   const fieldValues = JSON.parse(certificate.fields_json || '{}');
   if (field.type === 'certificate_id') {
-    return certificate.id;
+    const rawId = String(certificate.id || '');
+    return rawId.toUpperCase().startsWith('CERTIFICATE NO:')
+      ? rawId
+      : `CERTIFICATE NO: ${rawId}`;
   }
   if (field.type === 'recipient_name') {
     return certificate.recipient_name || '';

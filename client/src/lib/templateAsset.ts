@@ -150,7 +150,10 @@ export function resolvePreviewFieldValue(
   }
 ): string {
   if (field.type === 'certificate_id') {
-    return values.certificateId || 'CERT-XXXX-XXXX-XXXX';
+    const rawId = values.certificateId || 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX';
+    return rawId.toUpperCase().startsWith('CERTIFICATE NO:')
+      ? rawId
+      : `CERTIFICATE NO: ${rawId}`;
   }
   if (field.type === 'recipient_name') {
     return values.recipientName || '';
