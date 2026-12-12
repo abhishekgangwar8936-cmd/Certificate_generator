@@ -242,9 +242,12 @@ export async function downloadCertificateAsPng(
     }
 
     if (field.type === 'qr_code') {
-      const qrSize = Math.min(boxW, boxH);
+      const labelFontSize = Math.max(9, Math.min(18, Math.round(exportWidth * 0.011)));
+      const labelSpace = labelFontSize * 1.4;
+      const qrSize = Math.max(16, Math.min(boxW, boxH - labelSpace));
       const qrX = boxX + (boxW - qrSize) / 2;
-      const qrY = boxY + (boxH - qrSize) / 2;
+      const totalH = qrSize + labelSpace;
+      const qrY = boxY + (boxH - totalH) / 2;
       const qrDataUrl = await QRCode.toDataURL(verificationUrl, {
         width: 512,
         margin: 1,
@@ -256,6 +259,11 @@ export async function downloadCertificateAsPng(
       });
       const qrImg = await loadImage(qrDataUrl);
       ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+      ctx.font = `600 ${labelFontSize}px Inter, Arial, sans-serif`;
+      ctx.fillStyle = '#475569';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('Scan this to verify', boxX + boxW / 2, qrY + qrSize + labelFontSize * 0.25);
       continue;
     }
 
