@@ -6,7 +6,7 @@ import path from 'node:path';
 import { getDb } from '../db.js';
 import { FONTS_DIR, UPLOADS_DIR } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
-import { deleteStoredFile, saveStoredFile } from '../storage.js';
+import { deleteStoredFile, readStoredFile, saveStoredFile } from '../storage.js';
 import { generateAiCertificateTemplate } from '../aiTemplate.js';
 
 const router = express.Router();
@@ -66,6 +66,8 @@ function serializeTemplate(row) {
     width: Number(row.width),
     height: Number(row.height),
     fields: JSON.parse(row.fields_json || '[]'),
+    isShared: Boolean(row.is_shared),
+    shareToken: row.is_shared ? row.share_token || null : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -374,6 +376,123 @@ router.post('/ai-generate', requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message || 'AI template generation failed' });
   }
+});
+
+router.post('/:id/share', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const existing = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
+  if (!existing) return res.status(404).json({ error: 'Template not found' });
+
+  const shareToken = existing.share_token || crypto.randomBytes(12).toString('base64url');
+  await db.run(
+    'UPDATE templates SET is_shared = 1, share_token = ?, updated_at = ? WHERE id = ? AND owner_id = ?',
+    [shareToken, new Date().toISOString(), existing.id, req.admin.sub]
+  );
+  res.json({ isShared: true, shareToken });
+});
+
+router.delete('/:id/share', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const existing = await db.get('SELECT id FROM templates WHERE id = ? AND owner_id = ?', [
+    req.params.id,
+    req.admin.sub,
+  ]);
+  if (!existing) return res.status(404).json({ error: 'Template not found' });
+
+  await db.run(
+    'UPDATE templates SET is_shared = 0, share_token = NULL, updated_at = ? WHERE id = ? AND owner_id = ?',
+    [new Date().toISOString(), existing.id, req.admin.sub]
+  );
+  res.json({ isShared: false, shareToken: null });
+});
+
+router.get('/shared/:token', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const token = String(req.params.token || '').trim();
+  const row = await db.get(
+    `SELECT t.*, a.username AS shared_by
+     FROM templates t
+     LEFT JOIN admins a ON a.id = t.owner_id
+     WHERE t.share_token = ? AND t.is_shared = 1`,
+    [token]
+  );
+  if (!row) {
+    return res.status(404).json({ error: 'Shared template link is invalid or has been disabled' });
+  }
+  res.json({
+    ...serializeTemplate(row),
+    sharedBy: row.shared_by || 'Certify Admin',
+  });
+});
+
+router.post('/shared/:token/import', requireAdmin, async (req, res) => {
+  const db = getDb();
+  const token = String(req.params.token || '').trim();
+  const source = await db.get('SELECT * FROM templates WHERE share_token = ? AND is_shared = 1', [
+    token,
+  ]);
+  if (!source) {
+    return res.status(404).json({ error: 'Shared template link is invalid or has been disabled' });
+  }
+
+  const storedMain = await readStoredFile(db, 'uploads', source.file_path);
+  if (!storedMain) {
+    return res.status(404).json({ error: 'Shared template file is missing' });
+  }
+
+  const ext = path.extname(source.file_name || source.file_path || '') || '.png';
+  const newMainName = `${crypto.randomUUID()}${ext}`;
+  const newFilePath = await saveStoredFile(db, {
+    folder: 'uploads',
+    fileName: newMainName,
+    mimeType: source.mime_type,
+    buffer: storedMain.buffer,
+  });
+
+  let newRenderImagePath = null;
+  if (source.render_image_path) {
+    const storedRender = await readStoredFile(db, 'uploads', source.render_image_path);
+    if (storedRender) {
+      const renderExt = path.extname(source.render_image_path) || '.png';
+      const newRenderName = `${crypto.randomUUID()}${renderExt}`;
+      newRenderImagePath = await saveStoredFile(db, {
+        folder: 'uploads',
+        fileName: newRenderName,
+        mimeType: 'image/png',
+        buffer: storedRender.buffer,
+      });
+    }
+  }
+
+  const newId = `tpl-${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO templates (
+      id, owner_id, name, description, file_name, mime_type, file_path, render_image_path,
+      width, height, fields_json, is_shared, share_token, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+    [
+      newId,
+      req.admin.sub,
+      source.name,
+      source.description || '',
+      source.file_name,
+      source.mime_type,
+      newFilePath,
+      newRenderImagePath,
+      source.width,
+      source.height,
+      source.fields_json || '[]',
+      now,
+      now,
+    ]
+  );
+
+  const created = await db.get('SELECT * FROM templates WHERE id = ?', [newId]);
+  res.status(201).json(serializeTemplate(created));
 });
 
 export default router;

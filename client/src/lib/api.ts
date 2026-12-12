@@ -115,6 +115,22 @@ export const api = {
         body: formDataOrJson instanceof FormData ? formDataOrJson : JSON.stringify(formDataOrJson),
       }),
     delete: (id: string) => request<{ ok: boolean }>(`/api/templates/${id}`, { method: 'DELETE' }),
+    share: (id: string) =>
+      request<{ isShared: boolean; shareToken: string }>(`/api/templates/${id}/share`, {
+        method: 'POST',
+      }),
+    unshare: (id: string) =>
+      request<{ isShared: boolean; shareToken: null }>(`/api/templates/${id}/share`, {
+        method: 'DELETE',
+      }),
+    getShared: (token: string) =>
+      request<Template & { sharedBy: string }>(
+        `/api/templates/shared/${encodeURIComponent(token)}`
+      ),
+    importShared: (token: string) =>
+      request<Template>(`/api/templates/shared/${encodeURIComponent(token)}/import`, {
+        method: 'POST',
+      }),
     aiGenerate: (payload: { prompt: string; orientation?: 'landscape' | 'portrait' }) =>
       request<{
         provider: string;

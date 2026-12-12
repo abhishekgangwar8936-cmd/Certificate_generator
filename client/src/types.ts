@@ -48,6 +48,8 @@ export interface Template {
   height: number;
   fields: TemplateField[];
   certificateCount?: number;
+  isShared?: boolean;
+  shareToken?: string | null;
   createdAt: string;
   updatedAt: string;
 }

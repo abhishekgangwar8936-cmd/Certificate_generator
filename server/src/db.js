@@ -182,6 +182,8 @@ async function runSchema(db, isPostgres) {
       width ${floatCol} NOT NULL,
       height ${floatCol} NOT NULL,
       fields_json TEXT NOT NULL DEFAULT '[]',
+      is_shared INTEGER NOT NULL DEFAULT 0,
+      share_token TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -265,10 +267,13 @@ async function runSchema(db, isPostgres) {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_email_lower ON admins (LOWER(email)) WHERE email IS NOT NULL;
 
       ALTER TABLE templates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+      ALTER TABLE templates ADD COLUMN IF NOT EXISTS is_shared INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE templates ADD COLUMN IF NOT EXISTS share_token TEXT;
       ALTER TABLE certificates ADD COLUMN IF NOT EXISTS owner_id INTEGER;
       ALTER TABLE certificates ADD COLUMN IF NOT EXISTS template_name TEXT DEFAULT '';
       ALTER TABLE custom_fonts ADD COLUMN IF NOT EXISTS owner_id INTEGER;
       CREATE INDEX IF NOT EXISTS idx_templates_owner ON templates(owner_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_share_token ON templates(share_token) WHERE share_token IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_certificates_owner ON certificates(owner_id);
 
       ALTER TABLE certificates ALTER COLUMN template_id DROP NOT NULL;
@@ -289,6 +294,13 @@ async function runSchema(db, isPostgres) {
     if (!tplCols.some((c) => c.name === 'owner_id')) {
       await db.exec('ALTER TABLE templates ADD COLUMN owner_id INTEGER');
     }
+    if (!tplCols.some((c) => c.name === 'is_shared')) {
+      await db.exec('ALTER TABLE templates ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!tplCols.some((c) => c.name === 'share_token')) {
+      await db.exec('ALTER TABLE templates ADD COLUMN share_token TEXT');
+    }
+    await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_templates_share_token ON templates(share_token) WHERE share_token IS NOT NULL');
     const certCols = await db.all('PRAGMA table_info(certificates)');
     const tplIdCol = certCols.find((c) => c.name === 'template_id');
     const hasTemplateName = certCols.some((c) => c.name === 'template_name');
