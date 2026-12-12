@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, KeyRound, Lock, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
-import type { AdminAccount, SigningKeyInfo } from '../../types';
+import { Activity, Check, Copy, KeyRound, Lock, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX } from 'lucide-react';
+import type { AdminAccount, LoginLogsResponse, SigningKeyInfo } from '../../types';
 import { api } from '../../lib/api';
 
 export const SecurityPage: React.FC = () => {
@@ -10,6 +10,7 @@ export const SecurityPage: React.FC = () => {
 
   const [isOwner, setIsOwner] = useState(false);
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
+  const [loginLogs, setLoginLogs] = useState<LoginLogsResponse | null>(null);
   const [emailConfigured, setEmailConfigured] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -26,8 +27,9 @@ export const SecurityPage: React.FC = () => {
     const owner = (auth.user?.role || 'owner') === 'owner';
     setIsOwner(owner);
     if (owner) {
-      const list = await api.auth.listAccounts();
+      const [list, logs] = await Promise.all([api.auth.listAccounts(), api.auth.loginLogs()]);
       setAccounts(list);
+      setLoginLogs(logs);
     }
   };
 
@@ -240,6 +242,74 @@ export const SecurityPage: React.FC = () => {
           <div className="text-xs text-[#5F6368] font-mono">
             {activeKey.kid} · {activeKey.algorithm}
           </div>
+        </div>
+      )}
+
+      {/* Owner Login Activity */}
+      {isOwner && loginLogs && (
+        <div className="rounded-2xl border border-[#E1E5EA] bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#1A73E8]" />
+              <h2 className="text-sm font-semibold text-[#1F1F1F]">Login Activity</h2>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="rounded-full bg-[#E6F4EA] px-2.5 py-0.5 font-medium text-[#137333]">
+                {loginLogs.totalSuccessful} logins
+              </span>
+              <span className="rounded-full bg-[#E8F0FE] px-2.5 py-0.5 font-medium text-[#1967D2]">
+                {loginLogs.uniqueUsers} users
+              </span>
+              {loginLogs.totalFailed > 0 && (
+                <span className="rounded-full bg-[#FCE8E6] px-2.5 py-0.5 font-medium text-[#C5221F]">
+                  {loginLogs.totalFailed} failed
+                </span>
+              )}
+            </div>
+          </div>
+
+          {loginLogs.perUserCounts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {loginLogs.perUserCounts.map((u, idx) => (
+                <span
+                  key={`${u.username}-${idx}`}
+                  className="rounded-full border border-[#E1E5EA] bg-[#F8FAFD] px-3 py-1 text-xs text-[#3C4043]"
+                >
+                  <strong>{u.username}</strong>: {u.loginCount} {u.loginCount === 1 ? 'login' : 'logins'}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {loginLogs.recentLogs.length === 0 ? (
+            <p className="text-xs text-[#5F6368]">No login events recorded yet.</p>
+          ) : (
+            <div className="max-h-60 overflow-y-auto divide-y divide-[#F1F3F4] text-xs">
+              {loginLogs.recentLogs.map((log) => (
+                <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div>
+                    <span className="font-semibold text-[#1F1F1F]">
+                      {log.username || log.identifier}
+                    </span>
+                    {log.email && <span className="ml-1.5 text-[#5F6368]">({log.email})</span>}
+                    <span
+                      className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        log.success
+                          ? 'bg-[#E6F4EA] text-[#137333]'
+                          : 'bg-[#FCE8E6] text-[#C5221F]'
+                      }`}
+                    >
+                      {log.success ? 'Success' : log.reason.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <div className="text-[#5F6368]">
+                    {log.ipAddress ? `${log.ipAddress} · ` : ''}
+                    {new Date(log.createdAt).toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

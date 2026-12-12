@@ -147,6 +147,31 @@ export interface AdminAccount {
   createdAt: string;
 }
 
+export interface LoginLogEntry {
+  id: number;
+  adminId: number | null;
+  identifier: string;
+  username: string | null;
+  email: string | null;
+  success: boolean;
+  reason: string;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface LoginLogsResponse {
+  totalSuccessful: number;
+  totalFailed: number;
+  uniqueUsers: number;
+  perUserCounts: Array<{
+    username: string;
+    email: string | null;
+    loginCount: number;
+    lastLoginAt: string;
+  }>;
+  recentLogs: LoginLogEntry[];
+}
+
 export interface AdminStats {
   templatesCount: number;
   totalCerts: number;

@@ -219,6 +219,21 @@ async function runSchema(db, isPostgres) {
       checked_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS login_logs (
+      id ${idCol},
+      admin_id INTEGER,
+      identifier TEXT NOT NULL,
+      username TEXT,
+      email TEXT,
+      success INTEGER NOT NULL,
+      reason TEXT,
+      ip_address TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_login_logs_created ON login_logs(created_at DESC);
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

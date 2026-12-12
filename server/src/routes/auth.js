@@ -106,6 +106,20 @@ router.post('/setup', async (req, res) => {
   const token = createSessionToken(admin);
   setSessionCookie(res, token);
 
+  await db.run(
+    `INSERT INTO login_logs (admin_id, identifier, username, email, success, reason, ip_address, user_agent, created_at)
+     VALUES (?, ?, ?, ?, 1, 'owner_setup', ?, ?, ?)`,
+    [
+      admin.id,
+      cleanUser,
+      admin.username,
+      admin.email,
+      req.ip || null,
+      String(req.get('user-agent') || '').slice(0, 250),
+      now,
+    ]
+  );
+
   res.status(201).json({
     authenticated: true,
     user: admin,
@@ -272,6 +286,17 @@ router.post('/login', verifyTurnstileIfEnabled, async (req, res) => {
   const db = getDb();
   const { username, identifier, password } = req.body || {};
   const loginId = String(identifier || username || '').trim();
+  const ipAddress = req.ip || null;
+  const userAgent = String(req.get('user-agent') || '').slice(0, 250);
+  const nowIso = new Date().toISOString();
+
+  const recordLogin = async ({ adminId = null, uname = null, email = null, success, reason }) => {
+    await db.run(
+      `INSERT INTO login_logs (admin_id, identifier, username, email, success, reason, ip_address, user_agent, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [adminId, loginId.slice(0, 200), uname, email, success ? 1 : 0, reason, ipAddress, userAgent, nowIso]
+    );
+  };
 
   const admin = await db.get(
     'SELECT * FROM admins WHERE LOWER(username) = LOWER(?) OR (email IS NOT NULL AND LOWER(email) = LOWER(?))',
@@ -279,15 +304,36 @@ router.post('/login', verifyTurnstileIfEnabled, async (req, res) => {
   );
 
   if (!admin || !verifyPassword(String(password || ''), admin.password_hash, admin.salt)) {
+    await recordLogin({
+      adminId: admin ? Number(admin.id) : null,
+      uname: admin?.username || null,
+      email: admin?.email || null,
+      success: false,
+      reason: 'invalid_credentials',
+    });
     return res.status(401).json({ error: 'Invalid username/email or password' });
   }
 
   if (admin.status === 'pending_approval') {
+    await recordLogin({
+      adminId: Number(admin.id),
+      uname: admin.username,
+      email: admin.email || null,
+      success: false,
+      reason: 'pending_approval',
+    });
     return res.status(403).json({
       error: 'Your email is verified, but your account is waiting for owner approval.',
     });
   }
   if (admin.status !== 'active') {
+    await recordLogin({
+      adminId: Number(admin.id),
+      uname: admin.username,
+      email: admin.email || null,
+      success: false,
+      reason: 'rejected',
+    });
     return res.status(403).json({
       error: 'Your account request was not approved by the owner.',
     });
@@ -301,6 +347,14 @@ router.post('/login', verifyTurnstileIfEnabled, async (req, res) => {
   };
   const token = createSessionToken(userObj);
   setSessionCookie(res, token);
+
+  await recordLogin({
+    adminId: userObj.id,
+    uname: userObj.username,
+    email: userObj.email,
+    success: true,
+    reason: 'login',
+  });
 
   res.json({
     authenticated: true,
@@ -383,6 +437,56 @@ router.delete('/accounts/:id', requireOwner, async (req, res) => {
   }
   await db.run('DELETE FROM admins WHERE id = ?', [target.id]);
   res.json({ ok: true });
+});
+
+router.get('/login-logs', requireOwner, async (_req, res) => {
+  const db = getDb();
+  const totalSuccessful = Number(
+    (await db.get('SELECT COUNT(*) AS c FROM login_logs WHERE success = 1'))?.c || 0
+  );
+  const totalFailed = Number(
+    (await db.get('SELECT COUNT(*) AS c FROM login_logs WHERE success = 0'))?.c || 0
+  );
+  const uniqueUsers = Number(
+    (await db.get('SELECT COUNT(DISTINCT admin_id) AS c FROM login_logs WHERE success = 1 AND admin_id IS NOT NULL'))?.c || 0
+  );
+  const perUserCounts = await db.all(`
+    SELECT COALESCE(username, identifier) AS username, email,
+           COUNT(*) AS login_count, MAX(created_at) AS last_login_at
+    FROM login_logs
+    WHERE success = 1
+    GROUP BY admin_id, COALESCE(username, identifier), email
+    ORDER BY login_count DESC, last_login_at DESC
+  `);
+  const recentLogs = await db.all(
+    `SELECT id, admin_id, identifier, username, email, success, reason, ip_address, created_at
+     FROM login_logs
+     ORDER BY created_at DESC
+     LIMIT 50`
+  );
+
+  res.json({
+    totalSuccessful,
+    totalFailed,
+    uniqueUsers,
+    perUserCounts: perUserCounts.map((r) => ({
+      username: r.username,
+      email: r.email || null,
+      loginCount: Number(r.login_count || 0),
+      lastLoginAt: r.last_login_at,
+    })),
+    recentLogs: recentLogs.map((r) => ({
+      id: Number(r.id),
+      adminId: r.admin_id !== null && r.admin_id !== undefined ? Number(r.admin_id) : null,
+      identifier: r.identifier,
+      username: r.username || null,
+      email: r.email || null,
+      success: Boolean(r.success),
+      reason: r.reason || '',
+      ipAddress: r.ip_address || '',
+      createdAt: r.created_at,
+    })),
+  });
 });
 
 export default router;

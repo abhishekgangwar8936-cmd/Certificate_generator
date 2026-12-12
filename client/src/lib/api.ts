@@ -6,6 +6,7 @@ import type {
   Certificate,
   CustomFont,
   ExternalVerificationResult,
+  LoginLogsResponse,
   SigningKeyInfo,
   Template,
   VerificationLog,
@@ -88,6 +89,7 @@ export const api = {
         }
       ),
     listAccounts: () => request<AdminAccount[]>('/api/auth/accounts'),
+    loginLogs: () => request<LoginLogsResponse>('/api/auth/login-logs'),
     approveAccount: (id: number) =>
       request<{ ok: boolean }>(`/api/auth/accounts/${id}/approve`, { method: 'POST' }),
     rejectAccount: (id: number) =>
