@@ -169,6 +169,7 @@ export const api = {
         issueDate: string;
         fields: Record<string, string>;
         publicBaseUrl?: string;
+        certificateId?: string;
       },
       idempotencyKey?: string
     ) =>
@@ -198,6 +199,7 @@ export const api = {
           recipientName: string;
           issuerName?: string;
           issueDate?: string;
+          certificateId?: string;
           fields: Record<string, string>;
         }>;
         defaultIssueDate?: string;

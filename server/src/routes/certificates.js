@@ -81,7 +81,17 @@ async function normalizeFieldAssets(db, fields) {
   return out;
 }
 
-async function issueSingleRecord({ db, ownerId, keyRow, template, recipientName, issuerName, issueDate, fields }) {
+async function issueSingleRecord({
+  db,
+  ownerId,
+  keyRow,
+  template,
+  recipientName,
+  issuerName,
+  issueDate,
+  fields,
+  customId,
+}) {
   const cleanRecipient = String(recipientName || '').trim().slice(0, 200);
   if (!cleanRecipient) {
     throw new Error('Recipient name is required');
@@ -89,9 +99,24 @@ async function issueSingleRecord({ db, ownerId, keyRow, template, recipientName,
   const cleanDate = String(issueDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 32);
   const cleanIssuer = String(issuerName || '').trim().slice(0, 200);
 
-  let id = generateCertificateId(cleanDate);
-  while (await db.get('SELECT 1 AS x FROM certificates WHERE id = ?', [id])) {
-    id = generateCertificateId(cleanDate);
+  let id;
+  const rawCustomId = String(customId || '').trim();
+  if (rawCustomId) {
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(rawCustomId)) {
+      throw new Error('Certificate number must be 4–64 characters (letters, numbers, - or _)');
+    }
+    const duplicate = await db.get('SELECT 1 AS x FROM certificates WHERE LOWER(id) = LOWER(?)', [
+      rawCustomId,
+    ]);
+    if (duplicate) {
+      throw new Error(`Certificate number "${rawCustomId}" already exists`);
+    }
+    id = rawCustomId;
+  } else {
+    id = generateCertificateId();
+    while (await db.get('SELECT 1 AS x FROM certificates WHERE LOWER(id) = LOWER(?)', [id])) {
+      id = generateCertificateId();
+    }
   }
 
   const now = new Date().toISOString();
@@ -310,7 +335,7 @@ router.post('/issue', requireAdmin, async (req, res) => {
     }
   }
 
-  const { templateId, recipientName, issuerName, issueDate, fields } = req.body || {};
+  const { templateId, recipientName, issuerName, issueDate, fields, certificateId } = req.body || {};
   const template = await db.get('SELECT * FROM templates WHERE id = ? AND owner_id = ?', [
     templateId,
     uid,
@@ -333,6 +358,7 @@ router.post('/issue', requireAdmin, async (req, res) => {
         issuerName,
         issueDate,
         fields,
+        customId: certificateId,
       });
       const result = serializeCertificate({ ...cert, template_name: template.name }, baseUrl);
       if (idemKey) {
@@ -347,7 +373,8 @@ router.post('/issue', requireAdmin, async (req, res) => {
     });
     res.status(201).json(body);
   } catch (err) {
-    res.status(400).json({ error: err.message || 'Failed to issue certificate' });
+    const status = /already exists/i.test(err.message || '') ? 409 : 400;
+    res.status(status).json({ error: err.message || 'Failed to issue certificate' });
   }
 });
 
@@ -415,6 +442,7 @@ router.post('/bulk', requireAdmin, async (req, res) => {
           issuerName: item.issuerName ?? defaultIssuerName ?? '',
           issueDate: item.issueDate || defaultIssueDate || new Date().toISOString().slice(0, 10),
           fields: item.fields || {},
+          customId: item.certificateId,
         });
         issued.push(serializeCertificate({ ...cert, template_name: template.name }, baseUrl));
       }

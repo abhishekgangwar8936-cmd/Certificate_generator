@@ -34,6 +34,8 @@ export const IssuePage: React.FC = () => {
   const [recipientName, setRecipientName] = useState('');
   const [issuerName, setIssuerName] = useState('');
   const [issueDate, setIssueDate] = useState(() => getTodayIsoDate());
+  const [certIdMode, setCertIdMode] = useState<'auto' | 'manual'>('auto');
+  const [manualCertId, setManualCertId] = useState('');
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [issuing, setIssuing] = useState(false);
   const [issuedCert, setIssuedCert] = useState<Certificate | null>(null);
@@ -107,10 +109,21 @@ export const IssuePage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 1800);
   };
 
+  const generate24CharPreview = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  };
+
   const handleSingleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTemplate) return;
     setError(null);
+    if (certIdMode === 'manual' && !manualCertId.trim()) {
+      setError('Please enter a manual Certificate Number or switch to Auto-Generate.');
+      return;
+    }
     setIssuing(true);
     try {
       const cert = await api.certificates.issue(
@@ -119,6 +132,7 @@ export const IssuePage: React.FC = () => {
           recipientName,
           issuerName,
           issueDate,
+          certificateId: certIdMode === 'manual' ? manualCertId.trim() : undefined,
           fields: fieldValues,
         },
         singleIdemKey
@@ -134,7 +148,13 @@ export const IssuePage: React.FC = () => {
 
   const handleDownloadSampleCsv = () => {
     if (!selectedTemplate) return;
-    const cols = ['recipient_name', 'issue_date', 'issuer_name', ...mappableFields.map((f) => f.key)];
+    const cols = [
+      'recipient_name',
+      'certificate_id',
+      'issue_date',
+      'issuer_name',
+      ...mappableFields.map((f) => f.key),
+    ];
     const csv = cols.join(',') + '\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -160,6 +180,13 @@ export const IssuePage: React.FC = () => {
         parsed.headers.find((h) => targets.includes(h.toLowerCase().trim())) || '';
 
       autoMap.recipient_name = findMatch(['recipient_name', 'recipient', 'name', 'full_name', 'student']);
+      autoMap.certificate_id = findMatch([
+        'certificate_id',
+        'certificate_number',
+        'cert_no',
+        'cert_id',
+        'serial_no',
+      ]);
       autoMap.issue_date = findMatch(['issue_date', 'date', 'issued_at']);
       autoMap.issuer_name = findMatch(['issuer_name', 'issuer', 'organization', 'signed_by']);
       for (const cf of mappableFields) {
@@ -176,6 +203,7 @@ export const IssuePage: React.FC = () => {
       recipientName: string;
       issuerName?: string;
       issueDate?: string;
+      certificateId?: string;
       fields: Record<string, string>;
     }>
   ) => {
@@ -246,6 +274,7 @@ export const IssuePage: React.FC = () => {
       }
       return {
         recipientName: row[columnMap.recipient_name] || '',
+        certificateId: columnMap.certificate_id ? row[columnMap.certificate_id]?.trim() || undefined : undefined,
         issueDate: columnMap.issue_date ? row[columnMap.issue_date] || bulkDefaultDate : bulkDefaultDate,
         issuerName: columnMap.issuer_name ? row[columnMap.issuer_name] || bulkDefaultIssuer : bulkDefaultIssuer,
         fields,
@@ -407,6 +436,60 @@ export const IssuePage: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Certificate Number
+                  </label>
+                  <div className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setCertIdMode('auto')}
+                      className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                        certIdMode === 'auto'
+                          ? 'bg-white text-[#1A73E8] shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Auto (24-char)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCertIdMode('manual')}
+                      className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                        certIdMode === 'manual'
+                          ? 'bg-white text-[#1A73E8] shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Manual
+                    </button>
+                  </div>
+                </div>
+                {certIdMode === 'auto' ? (
+                  <p className="text-[11px] text-slate-500">
+                    Automatically generates a unique 24-character alphanumeric certificate number.
+                  </p>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={manualCertId}
+                      onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
+                      placeholder="Enter certificate number (e.g. 24-char code)"
+                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setManualCertId(generate24CharPreview())}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Random 24
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {customFields.map((cf) => (
                 <div key={cf.id}>
                   <label className="block text-xs font-medium text-slate-700">{cf.label}</label>
@@ -520,7 +603,11 @@ export const IssuePage: React.FC = () => {
                   `${window.location.origin}/verify?preview=1`
                 }
                 values={{
-                  certificateId: issuedCert?.id || 'CERT-XXXX-XXXX-XXXX',
+                  certificateId:
+                    issuedCert?.id ||
+                    (certIdMode === 'manual' && manualCertId.trim()
+                      ? manualCertId.trim()
+                      : 'AUTO-24-CHAR-ALPHANUMERIC'),
                   recipientName: issuedCert?.recipientName || recipientName || 'Recipient Name',
                   issueDate: issuedCert?.issueDate || issueDate,
                   fields: issuedCert?.fields || fieldValues,
@@ -609,7 +696,61 @@ export const IssuePage: React.FC = () => {
               <div className="space-y-4">
                 {customFields.length > 0 && (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {customFields.map((cf) => (
+                    <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Certificate Number
+                  </label>
+                  <div className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setCertIdMode('auto')}
+                      className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                        certIdMode === 'auto'
+                          ? 'bg-white text-[#1A73E8] shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Auto (24-char)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCertIdMode('manual')}
+                      className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                        certIdMode === 'manual'
+                          ? 'bg-white text-[#1A73E8] shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Manual
+                    </button>
+                  </div>
+                </div>
+                {certIdMode === 'auto' ? (
+                  <p className="text-[11px] text-slate-500">
+                    Automatically generates a unique 24-character alphanumeric certificate number.
+                  </p>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={manualCertId}
+                      onChange={(e) => setManualCertId(e.target.value.toUpperCase())}
+                      placeholder="Enter certificate number (e.g. 24-char code)"
+                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-[#1A73E8] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setManualCertId(generate24CharPreview())}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Random 24
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {customFields.map((cf) => (
                       <div key={cf.id}>
                         <label className="block text-xs font-medium text-slate-700">
                           {cf.label} (applied to all)
@@ -713,6 +854,24 @@ export const IssuePage: React.FC = () => {
                       className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
                     >
                       <option value="">-- Select Column --</option>
+                      {csvHeaders.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Certificate Number (optional)
+                    </label>
+                    <select
+                      value={columnMap.certificate_id || ''}
+                      onChange={(e) => setColumnMap((p) => ({ ...p, certificate_id: e.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                    >
+                      <option value="">Auto-Generate 24-char ID</option>
                       {csvHeaders.map((h) => (
                         <option key={h} value={h}>
                           {h}

@@ -148,16 +148,27 @@ export async function verifySignedToken(token, db) {
   }
 }
 
-export function generateCertificateId(issueDateStr) {
-  const yearMatch = String(issueDateStr || '').match(/^(\d{4})/);
-  const year = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.randomBytes(8);
-  let suffix = '';
-  for (let i = 0; i < 8; i++) {
-    suffix += alphabet[bytes[i] % alphabet.length];
+export function generateCertificateId() {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const digits = '23456789';
+  const alphabet = letters + digits;
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bytes = crypto.randomBytes(24);
+    let out = '';
+    let hasLetter = false;
+    let hasDigit = false;
+    for (let i = 0; i < 24; i++) {
+      const ch = alphabet[bytes[i] % alphabet.length];
+      if (letters.includes(ch)) hasLetter = true;
+      else hasDigit = true;
+      out += ch;
+    }
+    if (hasLetter && hasDigit) return out;
   }
-  return `CERT-${year}-${suffix.slice(0, 4)}-${suffix.slice(4)}`;
+
+  // Deterministic fallback guaranteed to have letters + digits and length 24
+  return `A${crypto.randomBytes(11).toString('hex').toUpperCase()}9`;
 }
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {

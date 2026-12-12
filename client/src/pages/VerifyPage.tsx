@@ -328,7 +328,7 @@ export const VerifyPage: React.FC = () => {
                     type="text"
                     value={lookupInput}
                     onChange={(e) => setLookupInput(e.target.value)}
-                    placeholder="Certificate ID (e.g. CERT-2026-...) or verification link"
+                    placeholder="Enter 24-character Certificate Number or verification link"
                     className="w-full rounded-full border border-[#DADCE0] bg-[#F8FAFD] pl-11 pr-4 py-3 text-sm text-[#1F1F1F] placeholder-[#80868B] focus:border-[#1A73E8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/15 transition"
                   />
                 </div>
