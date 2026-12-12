@@ -13,6 +13,7 @@ interface RawTextBox {
   fontSizeRatio: number; // relative to template width
   color?: string;
   fontWeight?: 'normal' | 'bold';
+  align?: 'left' | 'center' | 'right';
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -194,6 +195,7 @@ async function extractFromPdfUrl(fileUrl: string): Promise<RawTextBox[]> {
       const boxW = Math.min(1 - boxX, (maxX - minX + padX * 2) / vp.width);
       const boxH = Math.min(1 - boxY, (maxH * 1.35 + padY) / vp.height);
 
+      const centerX = boxX + boxW / 2;
       return {
         text: cleanText,
         x: Number(boxX.toFixed(4)),
@@ -202,6 +204,7 @@ async function extractFromPdfUrl(fileUrl: string): Promise<RawTextBox[]> {
         height: Number(Math.max(0.025, boxH).toFixed(4)),
         fontSizeRatio: Number((maxH / vp.width).toFixed(4)),
         fontWeight: /bold/i.test(line[0].fontName) ? 'bold' : 'normal',
+        align: Math.abs(centerX - 0.5) < 0.08 && boxW > 0.12 ? 'center' : 'left',
       } as RawTextBox;
     })
     .filter((b) => b.text.length > 0);
@@ -262,24 +265,68 @@ async function extractFromImageOcr(previewUrl: string): Promise<RawTextBox[]> {
     const lines = (data?.blocks || []).flatMap((b) =>
       (b.paragraphs || []).flatMap((p) => p.lines || [])
     );
-    return lines
-      .map((line) => {
-        const text = (line.text || '').replace(/\s+/g, ' ').trim();
-        if (!text || text.length < 2) return null;
-        const { x0, y0, x1, y1 } = line.bbox;
-        const boxH = Math.max(10, y1 - y0);
-        const boxW = Math.max(20, x1 - x0);
-        return {
-          text,
-          x: Number(Math.max(0, (x0 - 4) / w).toFixed(4)),
-          y: Number(Math.max(0, (y0 - 2) / h).toFixed(4)),
-          width: Number(Math.min(1, (boxW + 8) / w).toFixed(4)),
-          height: Number(Math.min(1, (boxH + 6) / h).toFixed(4)),
-          fontSizeRatio: Number(((boxH * 0.82) / w).toFixed(4)),
-          fontWeight: 'normal',
-        } as RawTextBox;
-      })
-      .filter((x): x is RawTextBox => Boolean(x));
+
+    const candidates: Array<RawTextBox & { confidence: number }> = [];
+    for (const line of lines) {
+      const confidence = typeof line.confidence === 'number' ? line.confidence : 0;
+      const text = (line.text || '').replace(/\s+/g, ' ').trim();
+      if (!text || text.length < 3 || confidence < 58) continue;
+
+      const compact = text.replace(/\s+/g, '');
+      const alnumCount = (compact.match(/[a-zA-Z0-9]/g) || []).length;
+      if (alnumCount < 3 || alnumCount / compact.length < 0.55) continue;
+
+      const { x0, y0, x1, y1 } = line.bbox;
+      const boxH = Math.max(10, y1 - y0);
+      const boxW = Math.max(20, x1 - x0);
+      // Skip oversized logo/graphic regions misread as text
+      if (boxH / h > 0.14) continue;
+
+      // Use median word height so multi-line or noisy line bboxes don't blow up font size
+      const wordHeights = (line.words || [])
+        .map((wd) => (wd?.bbox ? wd.bbox.y1 - wd.bbox.y0 : 0))
+        .filter((wh) => wh > 4);
+      const wordH = wordHeights.length > 0 ? median(wordHeights) : boxH;
+      const effectiveFontPx = Math.min(wordH * 0.72, boxH * 0.75);
+
+      const normX = Math.max(0, (x0 - 4) / w);
+      const normY = Math.max(0, (y0 - 2) / h);
+      const normW = Math.min(1 - normX, (boxW + 8) / w);
+      const normH = Math.min(1 - normY, (boxH + 6) / h);
+      const centerX = normX + normW / 2;
+
+      candidates.push({
+        text,
+        x: Number(normX.toFixed(4)),
+        y: Number(normY.toFixed(4)),
+        width: Number(normW.toFixed(4)),
+        height: Number(normH.toFixed(4)),
+        fontSizeRatio: Number((effectiveFontPx / w).toFixed(4)),
+        fontWeight: effectiveFontPx / w > 0.022 ? 'bold' : 'normal',
+        align: Math.abs(centerX - 0.5) < 0.08 && normW > 0.14 ? 'center' : 'left',
+        confidence,
+      });
+    }
+
+    // Remove overlapping duplicate boxes, keeping the higher-confidence one
+    candidates.sort((a, b) => b.confidence - a.confidence);
+    const deduped: RawTextBox[] = [];
+    for (const cand of candidates) {
+      const overlaps = deduped.some((kept) => {
+        const ix = Math.max(0, Math.min(cand.x + cand.width, kept.x + kept.width) - Math.max(cand.x, kept.x));
+        const iy = Math.max(0, Math.min(cand.y + cand.height, kept.y + kept.height) - Math.max(cand.y, kept.y));
+        const inter = ix * iy;
+        const areaA = cand.width * cand.height;
+        const areaB = kept.width * kept.height;
+        return inter > 0.45 * Math.min(areaA, areaB);
+      });
+      if (!overlaps) {
+        const { confidence: _c, ...box } = cand;
+        deduped.push(box);
+      }
+    }
+
+    return deduped.sort((a, b) => a.y - b.y || a.x - b.x);
   } finally {
     await worker.terminate();
   }
@@ -340,12 +387,12 @@ export async function extractEditableFieldsFromTemplate(params: {
       width: box.width,
       height: box.height,
       fontFamily: 'sans',
-      fontSizeRatio: Math.max(0.008, Math.min(0.09, box.fontSizeRatio)),
+      fontSizeRatio: Math.max(0.008, Math.min(0.055, box.fontSizeRatio)),
       fontWeight: box.fontWeight || 'normal',
       fontStyle: 'normal',
       color: box.color || colors.textColor,
       maskColor: colors.maskColor,
-      align: 'left',
+      align: box.align || 'left',
     };
   });
 }

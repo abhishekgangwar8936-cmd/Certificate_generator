@@ -129,14 +129,15 @@ function createField(type: FieldType, existingCount: number): TemplateField {
         ...base,
         key: `text_${existingCount + 1}`,
         label: 'Editable Text',
-        staticText: 'Enter text',
+        staticText: 'Double-click to edit text',
         x: 0.25,
         y: 0.3,
         width: 0.5,
         height: 0.06,
         fontFamily: 'sans',
-        fontSizeRatio: 0.024,
+        fontSizeRatio: 0.02,
         fontWeight: 'normal',
+        maskColor: '#ffffff',
       };
     case 'custom':
     default:
@@ -184,6 +185,7 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [processingAsset, setProcessingAsset] = useState(false);
   const [extractingText, setExtractingText] = useState(false);
+  const [inlineEditId, setInlineEditId] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(Boolean(initialAiOpen));
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiOrientation, setAiOrientation] = useState<'landscape' | 'portrait'>('landscape');
@@ -495,15 +497,30 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
             </label>
 
             {previewBgUrl && (
-              <button
-                type="button"
-                disabled={extractingText || processingAsset}
-                onClick={handleExtractEditableText}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E8F0FE] px-3 py-2 text-xs font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition disabled:opacity-50"
-              >
-                <Sparkles className={`h-3.5 w-3.5 ${extractingText ? 'animate-pulse' : ''}`} />
-                {extractingText ? 'Converting Text...' : 'Make Text Editable'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={extractingText || processingAsset}
+                  onClick={handleExtractEditableText}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E8F0FE] px-3 py-2 text-xs font-semibold text-[#1967D2] hover:bg-[#D2E3FC] transition disabled:opacity-50"
+                >
+                  <Sparkles className={`h-3.5 w-3.5 ${extractingText ? 'animate-pulse' : ''}`} />
+                  {extractingText ? 'Converting Text...' : 'Make Text Editable'}
+                </button>
+                {fields.some((f) => f.type === 'static_text') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFields((prev) => prev.filter((f) => f.type !== 'static_text'));
+                      setInlineEditId(null);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Clear Extracted Text
+                  </button>
+                )}
+              </>
             )}
           </div>
 
@@ -602,7 +619,10 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
             <div
               ref={canvasRef}
               onMouseDown={(e) => {
-                if (e.target === e.currentTarget) setSelectedId(null);
+                if (e.target === e.currentTarget) {
+                  setSelectedId(null);
+                  setInlineEditId(null);
+                }
               }}
               style={{
                 aspectRatio: `${dimensions.width} / ${dimensions.height}`,
@@ -628,8 +648,20 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                 return (
                   <div
                     key={field.id}
+                    onDoubleClick={(e) => {
+                      if (field.type === 'static_text') {
+                        e.stopPropagation();
+                        setSelectedId(field.id);
+                        setInlineEditId(field.id);
+                      }
+                    }}
                     onMouseDown={(e) => {
+                      if (inlineEditId === field.id) {
+                        e.stopPropagation();
+                        return;
+                      }
                       e.stopPropagation();
+                      setInlineEditId(null);
                       setSelectedId(field.id);
                       dragStateRef.current = {
                         mode: 'move',
@@ -656,10 +688,12 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                       textAlign: field.align,
                       lineHeight: 1.2,
                     }}
-                    className={`group absolute flex items-center cursor-move ${
+                    className={`group absolute flex items-center px-1 ${
+                      inlineEditId === field.id ? 'cursor-text z-20' : 'cursor-move'
+                    } ${
                       isSelected
                         ? 'z-10 ring-2 ring-indigo-600 bg-indigo-500/10'
-                        : 'ring-1 ring-dashed ring-slate-400/70 hover:ring-indigo-400 bg-white/10'
+                        : 'ring-1 ring-dashed ring-slate-300/60 hover:ring-indigo-400'
                     }`}
                   >
                     {field.type === 'qr_code' ? (
@@ -682,6 +716,18 @@ export const TemplateDesignerModal: React.FC<TemplateDesignerModalProps> = ({
                           className="max-h-full max-w-full object-contain pointer-events-none"
                         />
                       </div>
+                    ) : field.type === 'static_text' && inlineEditId === field.id ? (
+                      <textarea
+                        autoFocus
+                        value={field.staticText || ''}
+                        onChange={(e) => updateSelected({ staticText: e.target.value })}
+                        onBlur={() => setInlineEditId(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setInlineEditId(null);
+                        }}
+                        style={{ textAlign: field.align }}
+                        className="h-full w-full resize-none bg-transparent outline-none p-0 m-0 leading-[1.2]"
+                      />
                     ) : (
                       <span
                         className="w-full overflow-hidden whitespace-pre-wrap break-words pointer-events-none"
